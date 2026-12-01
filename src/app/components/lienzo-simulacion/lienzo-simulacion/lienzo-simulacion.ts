@@ -80,13 +80,17 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     const anchoCanvas = canvas.width;
     const altoCanvas = canvas.height;
-    const colorFondo = '#e8efe8';
-    const colorAsfalto = '#1e293b';
-    const colorLineaCarril = 'rgba(255, 255, 255, 0.6)';
+    const colorFondo = '#dde7dd';
+    const colorAsfalto = '#182232';
+    const colorBordeSardinel = '#94a3b8';
+    const colorLineaCarril = 'rgba(248, 250, 252, 0.58)';
+    const colorIsleta = '#cad8c7';
 
     ctx.clearRect(0, 0, anchoCanvas, altoCanvas);
     ctx.fillStyle = colorFondo;
     ctx.fillRect(0, 0, anchoCanvas, altoCanvas);
+
+    this.dibujarCuadriculaSutil(ctx, anchoCanvas, altoCanvas);
 
     const geom = this.geometria();
     if (!geom.esValida || geom.puntosEje.length < 2) {
@@ -120,7 +124,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     // 1. Vías horizontales de paso inferior y sus 2 carriles
     for (const viaX of viasHorizontales) {
-      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, colorAsfalto, colorBordeSardinel, 1.2);
     }
 
     ctx.save();
@@ -130,7 +134,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // 2. Limpiar interior del óvalo
+    // 2. Limpiar interior del óvalo y dibujar isleta central con borde
     if (franjaAnillo && viasHorizontales.length >= 2) {
       this.limpiarInteriorOvalo(
         ctx,
@@ -140,14 +144,23 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         transformacion.escalaPxPorMetro,
         colorFondo
       );
+      this.dibujarIsletaCentral(
+        ctx,
+        franjaAnillo,
+        geom,
+        aPantalla,
+        transformacion.escalaPxPorMetro,
+        colorIsleta,
+        colorBordeSardinel
+      );
     }
 
     // 3. Vías verticales centrales y ramales laterales
     for (const viaY of viasVerticales) {
-      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, colorBordeSardinel, 1.2);
     }
     for (const ramal of ramalesLaterales) {
-      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, colorBordeSardinel, 1.2);
     }
 
     ctx.save();
@@ -157,7 +170,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // Calcular radios del tablero del óvalo para ocultar vehículos de paso inferior y limpiar líneas internas
     const medidasOvalo = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
 
     const actores = this.vehiculosEnEscena();
@@ -169,7 +181,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       'este-a-oeste'
     ]);
 
-   // 4. Vehículos en paso inferior: se ocultan al cruzar por debajo del tablero del óvalo
+    // 4. Vehículos en paso inferior: se ocultan al cruzar por debajo del tablero del óvalo
     for (const actor of actores) {
       if (!rutasPasoInferior.has(actor.ruta)) continue;
       if (
@@ -191,7 +203,14 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     // 5. Anillo del óvalo y sus 2 líneas punteadas de carril en TODO el perímetro (360°)
     if (franjaAnillo) {
-      this.dibujarPoligonoRelleno(ctx, franjaAnillo, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(
+        ctx,
+        franjaAnillo,
+        aPantalla,
+        colorAsfalto,
+        colorBordeSardinel,
+        1.5
+      );
       this.dibujarLineasCarrilOvaloCompleto(
         ctx,
         franjaAnillo,
@@ -200,10 +219,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         colorLineaCarril
       );
     }
-
-    ctx.save();
-    ctx.setLineDash([7, 7]);
-    ctx.restore();
 
     // 6. Vehículos que circulan por el óvalo o entran/salen por los ramales (encima del óvalo)
     if (actores.length > 0) {
@@ -229,10 +244,61 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 7. Semáforos
+    // 7. Semáforos en las esquinas
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
+  }
+
+  private dibujarCuadriculaSutil(
+    ctx: CanvasRenderingContext2D,
+    anchoCanvas: number,
+    altoCanvas: number
+  ): void {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.045)';
+    ctx.lineWidth = 1;
+    const paso = 32;
+    for (let x = paso; x < anchoCanvas; x += paso) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, altoCanvas);
+      ctx.stroke();
+    }
+    for (let y = paso; y < altoCanvas; y += paso) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(anchoCanvas, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private dibujarIsletaCentral(
+    ctx: CanvasRenderingContext2D,
+    franjaAnillo: Punto2D[],
+    geom: ResultadoGeometriaCurva,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number,
+    colorIsleta: string,
+    colorBorde: string
+  ): void {
+    const medidas = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
+    if (!medidas) return;
+
+    const centroPx = aPantalla({ x: 0, y: 0 });
+    const rxIsletaPx = Math.max(8, (medidas.rxInt - 1.2) * escalaPxPorMetro);
+    const ryIsletaPx = Math.max(6, (medidas.ryInt - 1.2) * escalaPxPorMetro);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(centroPx.x, centroPx.y, rxIsletaPx, ryIsletaPx, 0, 0, Math.PI * 2);
+    ctx.fillStyle = colorIsleta;
+    ctx.fill();
+    ctx.strokeStyle = colorBorde;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
   }
 
   private obtenerMedidasAnilloOvalo(
@@ -658,8 +724,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     ctx.save();
     ctx.setLineDash([7, 7]);
-     this.dibujarPolilinea(ctx, carrilInterno, aPantalla, color, 1.4);
-     this.dibujarPolilinea(ctx, carrilExterno, aPantalla, color, 1.4);
+    this.dibujarPolilinea(ctx, carrilInterno, aPantalla, color, 1.4);
+    this.dibujarPolilinea(ctx, carrilExterno, aPantalla, color, 1.4);
     ctx.restore();
   }
 }

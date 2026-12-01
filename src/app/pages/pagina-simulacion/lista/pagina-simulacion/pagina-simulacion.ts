@@ -165,60 +165,72 @@ export class PaginaSimulacion implements OnDestroy {
     const estadoVertical: ColorSemaforo =
       fase >= 9 && fase < 14.5 ? 'verde' : fase >= 14.5 ? 'amarillo' : 'rojo';
 
+    const rx = base.semiejeXMetros;
+    const ry = base.semiejeYMetros;
     const anchoDosCarriles = base.anchoCalzadaMetros;
     const separacionSentidos = Math.max(4.5, base.anchoCarrilMetros * 1.4);
-    const xSurNorte = separacionSentidos / 2 + anchoDosCarriles / 2;
-    const xNorteSur = -(separacionSentidos / 2 + anchoDosCarriles / 2);
-    const yCruce = Math.max(6, base.semiejeYMetros * 0.45);
+    const xSubidaCentral = separacionSentidos / 2 + anchoDosCarriles / 2;
+    const xBajadaCentral = -(separacionSentidos / 2 + anchoDosCarriles / 2);
+    const yInferior = -(separacionSentidos / 2 + anchoDosCarriles / 2);
+    const ySuperior = separacionSentidos / 2 + anchoDosCarriles / 2;
 
-    const progOvalo1 = 0.25;
-    const progOvalo2 = 0.75;
-    const ptsOvalo = this.geometriaActual().puntosEje;
-    const posOvalo1 =
-      ptsOvalo[Math.min(ptsOvalo.length - 1, Math.floor(progOvalo1 * ptsOvalo.length))] ?? {
-        x: 0,
-        y: base.semiejeYMetros
-      };
-    const posOvalo2 =
-      ptsOvalo[Math.min(ptsOvalo.length - 1, Math.floor(progOvalo2 * ptsOvalo.length))] ?? {
-        x: 0,
-        y: -base.semiejeYMetros
-      };
+    // 4 esquinas/empalmes indicados en el plano (Norte, Este, Sur, Oeste)
+    const angNorte = Math.PI * 0.42;
+    const angEste = 0.08;
+    const angSur = -Math.PI * 0.58;
+    const angOeste = Math.PI * 0.92;
 
-    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', -yCruce);
-    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', yCruce);
+    const posNorte: Punto2D = {
+      x: rx * Math.cos(angNorte) + anchoDosCarriles * 0.35,
+      y: ry * Math.sin(angNorte) + anchoDosCarriles * 0.25
+    };
+    const posEste: Punto2D = {
+      x: rx * Math.cos(angEste) + anchoDosCarriles * 0.25,
+      y: ySuperior + anchoDosCarriles * 0.65
+    };
+    const posSur: Punto2D = {
+      x: rx * Math.cos(angSur) - anchoDosCarriles * 0.35,
+      y: ry * Math.sin(angSur) - anchoDosCarriles * 0.25
+    };
+    const posOeste: Punto2D = {
+      x: rx * Math.cos(angOeste) - anchoDosCarriles * 0.25,
+      y: yInferior - anchoDosCarriles * 0.65
+    };
+
+    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posSur.y);
+    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posNorte.y);
 
     return [
       {
-        id: 'sem-ovalo-1',
-        etiqueta: 'S1 · ÓVALO',
-        ruta: 'ovalo-perimetral',
-        posicion: { x: posOvalo1.x, y: posOvalo1.y },
-        progresoLineaDetencion: progOvalo1,
+        id: 'sem-esquina-norte',
+        etiqueta: 'S1 · NORTE',
+        ruta: 'norte-a-ovalo',
+        posicion: posNorte,
+        progresoLineaDetencion: progNs,
         estado: estadoOvalo
       },
       {
-        id: 'sem-ovalo-2',
-        etiqueta: 'S2 · ÓVALO',
-        ruta: 'ovalo-perimetral',
-        posicion: { x: posOvalo2.x, y: posOvalo2.y },
-        progresoLineaDetencion: progOvalo2,
+        id: 'sem-esquina-este',
+        etiqueta: 'S2 · ESTE',
+        ruta: 'este-a-ovalo',
+        posicion: posEste,
+        progresoLineaDetencion: 0.32,
         estado: estadoOvalo
       },
       {
-        id: 'sem-sn',
-        etiqueta: 'S3 · S→N',
-        ruta: 'sur-a-norte',
-        posicion: { x: xSurNorte + anchoDosCarriles * 0.55, y: -yCruce },
+        id: 'sem-esquina-sur',
+        etiqueta: 'S3 · SUR',
+        ruta: 'sur-a-ovalo',
+        posicion: posSur,
         progresoLineaDetencion: progSn,
         estado: estadoVertical
       },
       {
-        id: 'sem-ns',
-        etiqueta: 'S4 · N→S',
-        ruta: 'norte-a-sur',
-        posicion: { x: xNorteSur - anchoDosCarriles * 0.55, y: yCruce },
-        progresoLineaDetencion: progNs,
+        id: 'sem-esquina-oeste',
+        etiqueta: 'S4 · OESTE',
+        ruta: 'oeste-a-ovalo',
+        posicion: posOeste,
+        progresoLineaDetencion: 0.32,
         estado: estadoVertical
       }
     ];
@@ -601,14 +613,33 @@ export class PaginaSimulacion implements OnDestroy {
     if (semRuta === actorRuta) {
       return true;
     }
-    if (semRuta === 'ovalo-perimetral') {
-      return actorRuta.includes('ovalo');
+    if (semRuta === 'norte-a-ovalo') {
+      return (
+        actorRuta === 'norte-a-ovalo' ||
+        actorRuta === 'norte-a-sur' ||
+        actorRuta === 'ovalo-perimetral'
+      );
     }
-    if (semRuta === 'sur-a-norte') {
-      return actorRuta === 'sur-a-norte' || actorRuta === 'sur-a-ovalo';
+    if (semRuta === 'sur-a-ovalo') {
+      return (
+        actorRuta === 'sur-a-ovalo' ||
+        actorRuta === 'sur-a-norte' ||
+        actorRuta === 'ovalo-perimetral'
+      );
     }
-    if (semRuta === 'norte-a-sur') {
-      return actorRuta === 'norte-a-sur' || actorRuta === 'norte-a-ovalo';
+    if (semRuta === 'este-a-ovalo') {
+      return (
+        actorRuta === 'este-a-ovalo' ||
+        actorRuta === 'este-a-oeste' ||
+        actorRuta === 'ovalo-perimetral'
+      );
+    }
+    if (semRuta === 'oeste-a-ovalo') {
+      return (
+        actorRuta === 'oeste-a-ovalo' ||
+        actorRuta === 'oeste-a-este' ||
+        actorRuta === 'ovalo-perimetral'
+      );
     }
     return false;
   }

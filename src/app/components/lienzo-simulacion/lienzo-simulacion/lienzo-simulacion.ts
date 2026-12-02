@@ -172,16 +172,10 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 3. Vías verticales centrales y ramales laterales
+    // 3. Vías verticales centrales (con sus líneas laterales completas) y ramales laterales
     for (const viaY of viasVerticales) {
       this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
-      this.dibujarBordesFranjaVerticalSinCorteOvalo(
-        ctx,
-        viaY,
-        medidasOvalo,
-        aPantalla,
-        colorLineaBorde
-      );
+      this.dibujarBordesLateralesCompletosVertical(ctx, viaY, aPantalla, colorLineaBorde);
     }
     for (const ramal of ramalesLaterales) {
       this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, null, 0);
@@ -201,13 +195,14 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // Marcas verdes de eje/separador en las vías verticales
-    this.dibujarMarcasVerdesVias(
+    // Árboles compactos vistos desde arriba únicamente en las vías centrales verticales
+    this.dibujarArbolesViasCentrales(
       ctx,
       viasVerticales,
       aPantalla,
       transformacion.escalaPxPorMetro,
-      colorVerdePlano
+      colorVerdePlano,
+      colorVerdeOscuro
     );
 
     // Recuadro central de referencia en el cruce
@@ -218,7 +213,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorLineaBorde
     );
 
-    // Pasos cebra y cajones rojos en los accesos/salidas
+    // Pasos cebra curvos y zonas rojas en los bordes de acceso
     this.dibujarCebrasYZonasRojas(
       ctx,
       [...viasVerticales, ...ramalesLaterales],
@@ -384,32 +379,83 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.restore();
   }
 
-  private dibujarMarcasVerdesVias(
+  private dibujarArbolesViasCentrales(
     ctx: CanvasRenderingContext2D,
     viasVerticales: Punto2D[][],
     aPantalla: (pt: Punto2D) => Punto2D,
     escalaPxPorMetro: number,
-    colorVerde: string
+    colorFollajeClaro: string,
+    colorFollajeOscuro: string
   ): void {
     ctx.save();
-    ctx.fillStyle = colorVerde;
-    const radioPx = Math.max(1.8, 0.22 * escalaPxPorMetro);
 
     for (const via of viasVerticales) {
       if (via.length < 4) continue;
       const xs = via.map((p) => p.x);
       const ys = via.map((p) => p.y);
-      const centroX = (Math.min(...xs) + Math.max(...xs)) * 0.5;
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const centroX = (minX + maxX) * 0.5;
       const minY = Math.min(...ys);
       const maxY = Math.max(...ys);
 
-      for (let y = minY + 3; y <= maxY - 3; y += 6.5) {
+      const anchoFranjaPx = Math.abs(maxX - minX) * escalaPxPorMetro;
+      const radioCopa = Math.max(
+        2.6,
+        Math.min(anchoFranjaPx * 0.14, 0.28 * escalaPxPorMetro)
+      );
+
+      let idx = 0;
+      for (let y = minY + 3.2; y <= maxY - 3.2; y += 6.5) {
         const pt = aPantalla({ x: centroX, y });
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, radioPx, 0, Math.PI * 2);
-        ctx.fill();
+        this.dibujarArbolCenital(
+          ctx,
+          pt.x,
+          pt.y,
+          radioCopa,
+          idx,
+          colorFollajeClaro,
+          colorFollajeOscuro
+        );
+        idx++;
       }
     }
+
+    ctx.restore();
+  }
+
+  private dibujarArbolCenital(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radio: number,
+    variante: number,
+    colorClaro: string,
+    colorOscuro: string
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((variante * Math.PI) / 4);
+
+    const lobulos = 3;
+    for (let i = 0; i < lobulos; i++) {
+      const ang = (i / lobulos) * Math.PI * 2;
+      const lx = Math.cos(ang) * (radio * 0.35);
+      const ly = Math.sin(ang) * (radio * 0.35);
+      ctx.beginPath();
+      ctx.arc(lx, ly, radio * 0.65, 0, Math.PI * 2);
+      ctx.fillStyle = i === 0 ? colorClaro : '#16a34a';
+      ctx.fill();
+      ctx.strokeStyle = colorOscuro;
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radio * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = '#4ade80';
+    ctx.fill();
+
     ctx.restore();
   }
 
@@ -448,7 +494,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const grosorBandaPx = Math.max(2, 0.34 * escalaPxPorMetro);
     const pasoBanda = 0.92;
 
-    // 1. Pasos cebra curvos en vías verticales y ramales (siguiendo el contorno exterior del óvalo)
     for (const franja of franjasVerticales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);
@@ -472,7 +517,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       }
     }
 
-    // 2. Pasos cebra curvos en vías horizontales + zonas rojas en los bordes laterales (no al centro)
     for (const franja of franjasHorizontales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);
@@ -499,7 +543,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
           ctx.fillRect(pLeft.x, pLeft.y - grosorBandaPx / 2, anchoPx, grosorBandaPx);
         }
 
-        // Franja roja de canalización en el borde exterior del acceso (nunca en el centro del paso cebra)
         const xRef =
           signoX > 0
             ? Math.min(maxX - 1.5, medidas.rxExt + 2.4)
@@ -522,7 +565,35 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     ctx.restore();
   }
-  
+
+  private dibujarBordesLateralesCompletosVertical(
+    ctx: CanvasRenderingContext2D,
+    franja: Punto2D[],
+    aPantalla: (pt: Punto2D) => Punto2D,
+    colorBorde: string
+  ): void {
+    if (franja.length < 4) return;
+    const xs = franja.map((p) => p.x);
+    const ys = franja.map((p) => p.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+
+    for (const xBorde of [minX, maxX]) {
+      this.dibujarPolilinea(
+        ctx,
+        [
+          { x: xBorde, y: minY },
+          { x: xBorde, y: maxY }
+        ],
+        aPantalla,
+        colorBorde,
+        1.2
+      );
+    }
+  }
+
   private dibujarBordesFranjaVerticalSinCorteOvalo(
     ctx: CanvasRenderingContext2D,
     franja: Punto2D[],

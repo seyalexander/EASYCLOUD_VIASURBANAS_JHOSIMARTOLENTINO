@@ -57,7 +57,7 @@ const TODAS_LAS_RUTAS: RutaOvalo[] = [
 ];
 
 /**
- * Rutas de ingreso desde los extremos exteriores de las vías.
+ * Rutas de ingreso directo desde los extremos exteriores de las vías.
  * En Perú: subida hacia el Norte por la derecha (+X), bajada hacia el Sur por la izquierda (-X).
  */
 const RUTAS_INGRESO_EXTREMOS: RutaOvalo[] = [
@@ -127,7 +127,7 @@ export class PaginaSimulacion implements OnDestroy {
     {
       idInstancia: 'veh-principal',
       idVehiculo: 'auto-compacto',
-      ruta: 'norte-a-ovalo',
+      ruta: this.normalizarRutaIngresoDirecto('norte-a-ovalo'),
       carril: 1,
       progreso: 0,
       factorVelocidad: 1,
@@ -178,7 +178,6 @@ export class PaginaSimulacion implements OnDestroy {
 
     const margenAntesOvalo = Math.max(3.5, anchoDosCarriles * 0.65);
 
-    // Justo antes de entrar al óvalo en cada lado, sin interferir con el anillo interior
     const posNorte: Punto2D = {
       x: xRamalIzquierdo - anchoDosCarriles * 0.55,
       y: ry + margenAntesOvalo
@@ -362,6 +361,24 @@ export class PaginaSimulacion implements OnDestroy {
     this.velocidad.set(nuevaVelocidad);
   }
 
+  private normalizarRutaIngresoDirecto(ruta: RutaOvalo): RutaOvalo {
+    if (RUTAS_INGRESO_EXTREMOS.includes(ruta)) {
+      return ruta;
+    }
+    switch (ruta) {
+      case 'ovalo-a-norte':
+        return 'sur-a-ovalo';
+      case 'ovalo-a-sur':
+        return 'norte-a-ovalo';
+      case 'ovalo-a-este':
+        return 'oeste-a-ovalo';
+      case 'ovalo-a-oeste':
+        return 'este-a-ovalo';
+      default:
+        return 'norte-a-ovalo';
+    }
+  }
+
   private calcularProgresoEnY(
     base: ParametrosCurva,
     ruta: RutaOvalo,
@@ -416,8 +433,9 @@ export class PaginaSimulacion implements OnDestroy {
     config: ConfiguracionTrafico,
     rutaBase: RutaOvalo
   ): RutaOvalo {
+    const rutaDirectaBase = this.normalizarRutaIngresoDirecto(rutaBase);
     if (config.modoTrafico === 'unico') {
-      return rutaBase;
+      return rutaDirectaBase;
     }
 
     const candidatas = config.incluirViaRecta
@@ -446,7 +464,7 @@ export class PaginaSimulacion implements OnDestroy {
     const total = Math.max(1, config.cantidadVehiculos);
     const idBase = this.idVehiculoSeleccionado();
     const carrilBase = this.parametrosCurva().carrilSeleccionado;
-    const rutaBase = this.parametrosCurva().rutaOvalo;
+    const rutaBase = this.normalizarRutaIngresoDirecto(this.parametrosCurva().rutaOvalo);
     const mapaGeom = this.obtenerMapaGeometriasPorRuta();
     const catalogo = this.listaVehiculos();
 
@@ -491,51 +509,27 @@ export class PaginaSimulacion implements OnDestroy {
         catalogo.find((v) => v.id === idVehiculoAsignado) ?? this.vehiculoActual();
       const geom = mapaGeom.get(`${rutaAsignada}:${carrilAsignado}`) ?? this.geometriaActual();
 
-      let progresoInicial = 0;
+      // Siempre inicia en el extremo de ingreso directo (progreso = 0) si está libre; si no, espera hasta que se libere
       const postExtremo = this.servicioCinematica.calcularPosturaEnProgreso(geom, spec, 0);
-
-      if (
-        !this.estaPuntoLibreEnEntrada(
-          postExtremo.posicionEjeTrasero,
-          spec.largoMetros,
-          posicionesOcupadas
-        )
-      ) {
-        for (let pasoProg = 0.05; pasoProg <= 0.45; pasoProg += 0.05) {
-          const postCand = this.servicioCinematica.calcularPosturaEnProgreso(
-            geom,
-            spec,
-            pasoProg
-          );
-          if (
-            this.estaPuntoLibreEnEntrada(
-              postCand.posicionEjeTrasero,
-              spec.largoMetros,
-              posicionesOcupadas
-            )
-          ) {
-            progresoInicial = Number(pasoProg.toFixed(3));
-            break;
-          }
-        }
-      }
-
-      const posturaElegida = this.servicioCinematica.calcularPosturaEnProgreso(
-        geom,
-        spec,
-        progresoInicial
+      const entradaLibre = this.estaPuntoLibreEnEntrada(
+        postExtremo.posicionEjeTrasero,
+        spec.largoMetros,
+        posicionesOcupadas
       );
-      posicionesOcupadas.push({
-        pos: posturaElegida.posicionEjeTrasero,
-        largo: spec.largoMetros
-      });
+
+      if (entradaLibre) {
+        posicionesOcupadas.push({
+          pos: postExtremo.posicionEjeTrasero,
+          largo: spec.largoMetros
+        });
+      }
 
       nuevos.push({
         idInstancia: `veh-${++this.contadorInstancias}`,
         idVehiculo: idVehiculoAsignado,
         ruta: rutaAsignada,
         carril: carrilAsignado,
-        progreso: progresoInicial,
+        progreso: 0,
         factorVelocidad:
           config.modoTrafico === 'fluido-aleatorio'
             ? 0.92 + ((i * 5) % 4) * 0.05
@@ -645,8 +639,6 @@ export class PaginaSimulacion implements OnDestroy {
       };
     });
 
-    
-
     const posicionesActivas = estadosActuales.map((e) => ({
       pos: e.postura.posicionEjeTrasero,
       largo: e.spec.largoMetros
@@ -687,7 +679,6 @@ export class PaginaSimulacion implements OnDestroy {
           continue;
         }
 
-        // Comprobar que el semáforo está delante en el sentido de avance del vehículo
         const avanceHaciaSem =
           distanciaDirecta > 0.001
             ? (dxSem * dirX + dySem * dirY) / distanciaDirecta
@@ -768,7 +759,8 @@ export class PaginaSimulacion implements OnDestroy {
 
       const siguienteProgreso = actor.progreso + paso;
 
-      // 3. Al completar recorrido: si venía entrando al óvalo, continúa por su salida recta correspondiente
+      // 3. Al completar recorrido: si venía entrando al óvalo, continúa por su salida recta correspondiente;
+      // al completar una ruta entera, siempre reaparece desde el extremo de una vía directa libre.
       if (siguienteProgreso >= 1) {
         if (!flujoContinuo) {
           return { ...actor, progreso: 1, detenidoPorSemaforo: false };
@@ -789,13 +781,16 @@ export class PaginaSimulacion implements OnDestroy {
           };
         }
 
+        const rutaBaseDirecta = this.normalizarRutaIngresoDirecto(
+          this.parametrosCurva().rutaOvalo
+        );
         const nuevaRuta =
           indice === 0
-            ? this.parametrosCurva().rutaOvalo
+            ? rutaBaseDirecta
             : this.elegirRutaIngresoExtremo(
                 indice + Math.floor(Math.random() * RUTAS_INGRESO_EXTREMOS.length),
                 config,
-                this.parametrosCurva().rutaOvalo
+                rutaBaseDirecta
               );
         const nuevoCarril = this.obtenerCarrilSegunSentidoPeru(
           nuevaRuta,

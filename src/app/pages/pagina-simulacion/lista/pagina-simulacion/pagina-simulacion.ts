@@ -174,7 +174,6 @@ export class PaginaSimulacion implements OnDestroy {
     this.servicioGeometria.calcularGeometria(this.parametrosCurva())
   );
 
-
   /**
    * Geometría de cada ruta y carril. Las rutas de entrada al óvalo se componen con su vía de
    * salida en UN solo recorrido continuo (entrada → óvalo → salida), así el vehículo nunca
@@ -226,18 +225,18 @@ export class PaginaSimulacion implements OnDestroy {
   public readonly semaforos = computed<SemaforoInterseccion[]>(() => {
     const base = this.parametrosCurva();
     const t = this.tiempoCicloSemaforo();
-    const duracionCiclo = 16;
+    const duracionCiclo = 50;
     const fase = ((t % duracionCiclo) + duracionCiclo) % duracionCiclo;
 
-    // Arriba (norte) y abajo (sur) siempre sincronizados:
-    // [0..6): verde | [6..8): amarillo | [8..16): rojo
-    const estadoArribaAbajo: ColorSemaforo =
-      fase < 6 ? 'verde' : fase < 8 ? 'amarillo' : 'rojo';
+    // Semáforos en ANARANJADO -> Fase 1 (C = 50 s):
+    // Verde [0..22), Amarillo [22..25), Rojo [25..50) [TR1: 25..26]
+    const estadoFase1Anaranjado: ColorSemaforo =
+      fase < 22 ? 'verde' : fase < 25 ? 'amarillo' : 'rojo';
 
-    // Laterales (este y oeste) sincronizados entre sí y opuestos a arriba/abajo:
-    // [0..8): rojo | [8..14): verde | [14..16): amarillo
-    const estadoLaterales: ColorSemaforo =
-      fase < 8 ? 'rojo' : fase < 14 ? 'verde' : 'amarillo';
+    // Semáforos en AMARILLO -> Fase 2 (C = 50 s):
+    // Rojo [0..26), Verde [26..45), Amarillo [45..48), Rojo [48..50) [TR2: 48..50]
+    const estadoFase2Amarillo: ColorSemaforo =
+      fase < 26 ? 'rojo' : fase < 45 ? 'verde' : fase < 48 ? 'amarillo' : 'rojo';
 
     const rx = base.semiejeXMetros;
     const ry = base.semiejeYMetros;
@@ -252,58 +251,62 @@ export class PaginaSimulacion implements OnDestroy {
 
     const margenAntesOvalo = Math.max(3.5, anchoDosCarriles * 0.65);
 
-    const posNorte: Punto2D = {
+    // Anaranjado superior (acceso norte) -> Fase 1
+    const posNorteAnaranjado: Punto2D = {
       x: xRamalIzquierdo - anchoDosCarriles * 0.55,
       y: ry + margenAntesOvalo
     };
-    const posEste: Punto2D = {
-      x: rx + margenAntesOvalo,
-      y: ySuperior + anchoDosCarriles * 0.55
-    };
-    const posSur: Punto2D = {
+    // Anaranjado inferior (acceso sur) -> Fase 1
+    const posSurAnaranjado: Punto2D = {
       x: xRamalDerecho + anchoDosCarriles * 0.55,
       y: -(ry + margenAntesOvalo)
     };
-    const posOeste: Punto2D = {
+    // Amarillo derecho (acceso este) -> Fase 2
+    const posEsteAmarillo: Punto2D = {
+      x: rx + margenAntesOvalo,
+      y: ySuperior + anchoDosCarriles * 0.55
+    };
+    // Amarillo izquierdo (acceso oeste) -> Fase 2
+    const posOesteAmarillo: Punto2D = {
       x: -(rx + margenAntesOvalo),
       y: yInferior - anchoDosCarriles * 0.55
     };
 
-    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posSur.y);
-    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posNorte.y);
+    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posSurAnaranjado.y);
+    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posNorteAnaranjado.y);
 
     return [
       {
-        id: 'sem-esquina-norte',
+        id: 'sem-norte-fase-1',
         etiqueta: '',
         ruta: 'norte-a-ovalo',
-        posicion: posNorte,
+        posicion: posNorteAnaranjado,
         progresoLineaDetencion: progNs,
-        estado: estadoArribaAbajo
+        estado: estadoFase1Anaranjado
       },
       {
-        id: 'sem-esquina-este',
-        etiqueta: '',
-        ruta: 'este-a-ovalo',
-        posicion: posEste,
-        progresoLineaDetencion: 0.32,
-        estado: estadoLaterales
-      },
-      {
-        id: 'sem-esquina-sur',
+        id: 'sem-sur-fase-1',
         etiqueta: '',
         ruta: 'sur-a-ovalo',
-        posicion: posSur,
+        posicion: posSurAnaranjado,
         progresoLineaDetencion: progSn,
-        estado: estadoArribaAbajo
+        estado: estadoFase1Anaranjado
       },
       {
-        id: 'sem-esquina-oeste',
+        id: 'sem-este-fase-2',
+        etiqueta: '',
+        ruta: 'este-a-ovalo',
+        posicion: posEsteAmarillo,
+        progresoLineaDetencion: 0.32,
+        estado: estadoFase2Amarillo
+      },
+      {
+        id: 'sem-oeste-fase-2',
         etiqueta: '',
         ruta: 'oeste-a-ovalo',
-        posicion: posOeste,
+        posicion: posOesteAmarillo,
         progresoLineaDetencion: 0.32,
-        estado: estadoLaterales
+        estado: estadoFase2Amarillo
       }
     ];
   });

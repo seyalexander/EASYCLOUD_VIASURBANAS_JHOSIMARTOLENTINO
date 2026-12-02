@@ -31,6 +31,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   public readonly catalogoVehiculos = input<readonly EspecificacionVehiculo[]>([]);
   public readonly vehiculosEnEscena = input<readonly VehiculoEnEscena[]>([]);
   public readonly semaforos = input<readonly SemaforoInterseccion[]>([]);
+  
 
   private vistaLista = false;
 

@@ -842,6 +842,7 @@ export class PaginaSimulacion implements OnDestroy {
     const config = this.configuracionTrafico();
     const catalogo = this.listaVehiculos();
     const mapaGeom = this.mapaGeometrias();
+    const base = this.parametrosCurva();
     const longBase = Math.max(40, this.geometriaActual().longitudTotalRecorridoMetros);
     const listaSemaforos = this.semaforos();
 
@@ -893,7 +894,8 @@ export class PaginaSimulacion implements OnDestroy {
         dirY * Math.max(1, spec.largoMetros - spec.vueloTraseroMetros);
 
       const distanciaZonaFrenado = Math.max(10, spec.largoMetros + 8.5);
-      const distanciaLineaDetencion = 2.4;
+      const distanciaLineaDetencion = 2.2;
+      const toleranciaLateralMaxima = base.anchoCalzadaMetros * 1.4;
 
       const enTramoDeEntrada = actor.progreso <= fraccionEntrada;
 
@@ -907,30 +909,29 @@ export class PaginaSimulacion implements OnDestroy {
 
         const dxSem = sem.posicion.x - frenteX;
         const dySem = sem.posicion.y - frenteY;
-        const distanciaDirecta = Math.hypot(dxSem, dySem);
 
-        if (distanciaDirecta > distanciaZonaFrenado) {
+        // Distancia a lo largo de la dirección de marcha (+ delante del morro, - detrás)
+        const distanciaLongitudinal = dxSem * dirX + dySem * dirY;
+        // Distancia perpendicular al eje de avance del vehículo
+        const distanciaLateral = Math.abs(dxSem * -dirY + dySem * dirX);
+
+        if (distanciaLateral > toleranciaLateralMaxima) {
           continue;
         }
 
-        const avanceHaciaSem =
-          distanciaDirecta > 0.001
-            ? (dxSem * dirX + dySem * dirY) / distanciaDirecta
-            : 1;
-
-        if (avanceHaciaSem > 0.25) {
-          if (distanciaDirecta <= distanciaLineaDetencion) {
+        if (distanciaLongitudinal > -0.8 && distanciaLongitudinal <= distanciaZonaFrenado) {
+          if (distanciaLongitudinal <= distanciaLineaDetencion) {
             paso = 0;
             detenidoPorSemaforo = true;
             break;
           }
 
           const debeDetener =
-            sem.estado === 'rojo' || distanciaDirecta > distanciaZonaFrenado * 0.35;
+            sem.estado === 'rojo' || distanciaLongitudinal > distanciaZonaFrenado * 0.35;
 
           if (debeDetener) {
             const proporcion =
-              (distanciaDirecta - distanciaLineaDetencion) /
+              (distanciaLongitudinal - distanciaLineaDetencion) /
               Math.max(0.5, distanciaZonaFrenado - distanciaLineaDetencion);
             paso *= Math.max(0.05, Math.min(1, proporcion));
           }

@@ -148,7 +148,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // 2. Limpiar interior del óvalo y dibujar isleta central (radio interno 30 m)
+    // 2. Limpiar interior del óvalo y dibujar isleta central
     if (franjaAnillo && viasHorizontales.length >= 2) {
       this.limpiarInteriorOvalo(
         ctx,
@@ -169,7 +169,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 3. Vías verticales centrales y ramales laterales
+    // 3. Vías verticales centrales (arriba <-> abajo) y ramales laterales
     for (const viaY of viasVerticales) {
       this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
       this.dibujarBordesLateralesCompletosVertical(ctx, viaY, aPantalla, colorLineaBorde);
@@ -201,13 +201,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorVerdeOscuro
     );
 
-    this.dibujarRecuadroCentro(
-      ctx,
-      aPantalla,
-      transformacion.escalaPxPorMetro,
-      colorLineaBorde
-    );
-
     this.dibujarCebrasYZonasRojas(
       ctx,
       ramalesLaterales,
@@ -230,6 +223,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     const actores = this.vehiculosEnEscena();
     const catalogo = this.catalogoVehiculos();
+    const rutasVerticalesArribaAbajo = new Set(['sur-a-norte', 'norte-a-sur']);
     const rutasPasoInferior = new Set([
       'sur-a-norte',
       'norte-a-sur',
@@ -237,9 +231,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       'este-a-oeste'
     ]);
 
-    // 4. Vehículos en paso inferior
+    // 4. Vehículos en vías verticales (arriba <-> abajo): pasan por debajo del puente peatonal
     for (const actor of actores) {
-      if (!rutasPasoInferior.has(actor.ruta)) continue;
+      if (!rutasVerticalesArribaAbajo.has(actor.ruta)) continue;
       if (
         medidasOvalo &&
         this.estaPuntoEnTableroOvalo(actor.postura.posicionEjeTrasero, medidasOvalo)
@@ -257,7 +251,37 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 5. Anillo del óvalo (radio interno 30 m / radio externo 39 m, carriles de 4.5 m)
+    // Puente peatonal sólido de plano técnico para vías verticales (arriba <-> abajo)
+    this.dibujarPuentePeatonalViasVerticales(
+      ctx,
+      viasVerticales,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+
+    // 4b. Vehículos en vías horizontales de paso inferior
+    for (const actor of actores) {
+      if (!rutasPasoInferior.has(actor.ruta) || rutasVerticalesArribaAbajo.has(actor.ruta)) {
+        continue;
+      }
+      if (
+        medidasOvalo &&
+        this.estaPuntoEnTableroOvalo(actor.postura.posicionEjeTrasero, medidasOvalo)
+      ) {
+        continue;
+      }
+      const spec =
+        catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculo();
+      this.dibujarVehiculoIndividual(
+        ctx,
+        spec,
+        actor.postura,
+        aPantalla,
+        transformacion.escalaPxPorMetro
+      );
+    }
+
+    // 5. Anillo del óvalo, carriles 360° y bordes continuos abiertos en las uniones
     if (franjaAnillo) {
       this.dibujarPoligonoRelleno(
         ctx,
@@ -323,6 +347,85 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
+  }
+
+  /**
+   * Puente peatonal sólido estilo plano técnico para las vías verticales (arriba <-> abajo),
+   * abarcando de canto a canto y evitando efecto vidrio.
+   */
+  private dibujarPuentePeatonalViasVerticales(
+    ctx: CanvasRenderingContext2D,
+    viasVerticales: Punto2D[][],
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    if (viasVerticales.length === 0) return;
+
+    const xs = viasVerticales.flatMap((via) => via.map((p) => p.x));
+    if (xs.length === 0) return;
+
+    const xIzqCanto = Math.min(...xs);
+    const xDerCanto = Math.max(...xs);
+    const medioAnchoPuenteM = 3.2;
+
+    const pTopLeft = aPantalla({ x: xIzqCanto, y: medioAnchoPuenteM });
+    const pBotRight = aPantalla({ x: xDerCanto, y: -medioAnchoPuenteM });
+
+    const xPx = pTopLeft.x;
+    const yPx = pTopLeft.y;
+    const anchoPx = Math.max(16, pBotRight.x - pTopLeft.x);
+    const altoPx = Math.max(10, pBotRight.y - pTopLeft.y);
+
+    ctx.save();
+
+    // Sombra inferior proyectada sobre la calzada
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+    ctx.fillRect(xPx, yPx + altoPx * 0.72, anchoPx, altoPx * 0.42);
+
+    // Estructura sólida opaca de tablero (sin transparencia tipo vidrio)
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = Math.max(1.4, 0.14 * escalaPxPorMetro);
+    ctx.beginPath();
+    ctx.roundRect(xPx, yPx, anchoPx, altoPx, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Barandas laterales sólidas superior e inferior
+    const grosorBaranda = Math.max(2.6, altoPx * 0.2);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(xPx + 1, yPx + 1, anchoPx - 2, grosorBaranda);
+    ctx.fillRect(xPx + 1, yPx + altoPx - grosorBaranda - 1, anchoPx - 2, grosorBaranda);
+
+    // Caminería peatonal central mate con juntas limpias
+    const yCamineria = yPx + grosorBaranda + 1.5;
+    const altoCamineria = Math.max(2, altoPx - grosorBaranda * 2 - 3);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(xPx + 1, yCamineria, anchoPx - 2, altoCamineria);
+
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.lineWidth = Math.max(1, 0.08 * escalaPxPorMetro);
+    const pasoJunta = Math.max(7, 0.9 * escalaPxPorMetro);
+    for (let jx = xPx + pasoJunta; jx < xPx + anchoPx - 3; jx += pasoJunta) {
+      ctx.beginPath();
+      ctx.moveTo(jx, yCamineria);
+      ctx.lineTo(jx, yCamineria + altoCamineria);
+      ctx.stroke();
+    }
+
+    // Estribos / apoyos sólidos en ambos cantos externos
+    const anchoEstribo = Math.max(6, 1.05 * escalaPxPorMetro);
+    ctx.fillStyle = '#64748b';
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.3;
+
+    ctx.fillRect(xPx - anchoEstribo * 0.5, yPx - 2, anchoEstribo, altoPx + 4);
+    ctx.strokeRect(xPx - anchoEstribo * 0.5, yPx - 2, anchoEstribo, altoPx + 4);
+
+    ctx.fillRect(xPx + anchoPx - anchoEstribo * 0.5, yPx - 2, anchoEstribo, altoPx + 4);
+    ctx.strokeRect(xPx + anchoPx - anchoEstribo * 0.5, yPx - 2, anchoEstribo, altoPx + 4);
+
+    ctx.restore();
   }
 
   private dibujarFlechasIngresoOvalo(
@@ -578,9 +681,14 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const maxY = Math.max(...todasLasY);
 
     const radioCopa = Math.max(3.6, 0.42 * escalaPxPorMetro);
+    const limitePuenteY = 3.6;
 
     let idx = 0;
     for (let y = minY + 3.5; y <= maxY - 3.5; y += 7.0) {
+      if (Math.abs(y) <= limitePuenteY) {
+        idx++;
+        continue;
+      }
       const pt = aPantalla({ x: centroEntreViasX, y });
       this.dibujarArbolCenital(
         ctx,
@@ -629,24 +737,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.fillStyle = '#4ade80';
     ctx.fill();
 
-    ctx.restore();
-  }
-
-  private dibujarRecuadroCentro(
-    ctx: CanvasRenderingContext2D,
-    aPantalla: (pt: Punto2D) => Punto2D,
-    escalaPxPorMetro: number,
-    colorLinea: string
-  ): void {
-    const pTopLeft = aPantalla({ x: -9.5, y: 5.5 });
-    const pBotRight = aPantalla({ x: 9.5, y: -5.5 });
-    const anchoPx = Math.max(12, Math.abs(pBotRight.x - pTopLeft.x));
-    const altoPx = Math.max(10, Math.abs(pBotRight.y - pTopLeft.y));
-
-    ctx.save();
-    ctx.strokeStyle = colorLinea;
-    ctx.lineWidth = Math.max(1.1, 0.12 * escalaPxPorMetro);
-    ctx.strokeRect(pTopLeft.x, pTopLeft.y, anchoPx, altoPx);
     ctx.restore();
   }
 

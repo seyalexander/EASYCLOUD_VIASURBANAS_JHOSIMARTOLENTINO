@@ -292,6 +292,17 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
+    // 5.5 Vía peatonal perimetral alrededor del óvalo y a los costados de las vías
+    this.dibujarViaPeatonalPerimetralYCostados(
+      ctx,
+      viasVerticales,
+      ramalesLaterales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+
     // 6. Vehículos que circulan por el óvalo o entran/salen por los ramales (encima del óvalo)
     if (actores.length > 0) {
       for (const actor of actores) {
@@ -1502,6 +1513,425 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.setLineDash([8, 7]);
     this.dibujarPolilinea(ctx, carrilInterno, aPantalla, color, 1.4);
     this.dibujarPolilinea(ctx, carrilExterno, aPantalla, color, 1.4);
+    ctx.restore();
+  }
+
+private dibujarViaPeatonalPerimetralYCostados(
+    ctx: CanvasRenderingContext2D,
+    viasVerticales: Punto2D[][],
+    ramalesLaterales: Punto2D[][],
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    if (!medidas) return;
+
+    ctx.save();
+
+    const holguraSardinelM = 0.2;
+    const anchoFajaVerdeM = 0.95;
+    const anchoVeredaM = 1.65;
+    const rellenoVereda = 'rgba(148, 163, 184, 0.11)';
+    const bordePrincipal = 'rgba(241, 245, 249, 0.85)';
+    const bordeSecundario = 'rgba(203, 213, 225, 0.52)';
+    const trazoAchurado = 'rgba(226, 232, 240, 0.38)';
+    const colorPasePeatonal = 'rgba(248, 250, 252, 0.88)';
+    const rellenoVerdeEntradaSalida = 'rgba(34, 197, 94, 0.22)';
+    const bordeVerdeEntradaSalida = 'rgba(74, 222, 128, 0.78)';
+    const grosorBorde = Math.max(1.0, 0.1 * escalaPxPorMetro);
+
+    const rxVeredaInt = medidas.rxExt + holguraSardinelM;
+    const ryVeredaInt = medidas.ryExt + holguraSardinelM;
+    const rxVeredaExt = rxVeredaInt + anchoVeredaM;
+    const ryVeredaExt = ryVeredaInt + anchoVeredaM;
+
+    const yEnElipse = (x: number, ry: number, rx: number, signoY: 1 | -1): number => {
+      const xAcotada = Math.max(-rx * 0.99, Math.min(rx * 0.99, x));
+      return signoY * ry * Math.sqrt(Math.max(0, 1 - (xAcotada / rx) ** 2));
+    };
+
+    const xEnElipse = (y: number, rx: number, ry: number, signoX: 1 | -1): number => {
+      const yAcotada = Math.max(-ry * 0.99, Math.min(ry * 0.99, y));
+      return signoX * rx * Math.sqrt(Math.max(0, 1 - (yAcotada / ry) ** 2));
+    };
+
+    const huecosAngular: { inicio: number; fin: number }[] = [];
+
+    for (const franja of [...viasVerticales, ...ramalesLaterales]) {
+      if (franja.length < 4) continue;
+      const xs = franja.map((p) => p.x);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const respiroBoca = Math.min(1.1, (maxX - minX) * 0.22);
+      const x1 = Math.max(-rxVeredaInt * 0.95, Math.min(rxVeredaInt * 0.95, minX + respiroBoca));
+      const x2 = Math.max(-rxVeredaInt * 0.95, Math.min(rxVeredaInt * 0.95, maxX - respiroBoca));
+      if (x2 <= x1) continue;
+
+      for (const signoY of [1, -1] as const) {
+        const y1 = yEnElipse(x1, ryVeredaInt, rxVeredaInt, signoY);
+        const y2 = yEnElipse(x2, ryVeredaInt, rxVeredaInt, signoY);
+        const a1 = Math.atan2(y1, x1);
+        const a2 = Math.atan2(y2, x2);
+        huecosAngular.push({ inicio: Math.min(a1, a2), fin: Math.max(a1, a2) });
+      }
+    }
+
+    for (const fH of viasHorizontales) {
+      if (fH.length < 4) continue;
+      const ys = fH.map((p) => p.y);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const respiroBoca = Math.min(1.1, (maxY - minY) * 0.22);
+      const y1 = Math.max(-ryVeredaInt * 0.95, Math.min(ryVeredaInt * 0.95, minY + respiroBoca));
+      const y2 = Math.max(-ryVeredaInt * 0.95, Math.min(ryVeredaInt * 0.95, maxY - respiroBoca));
+      if (y2 <= y1) continue;
+
+      for (const signoX of [1, -1] as const) {
+        const x1 = xEnElipse(y1, rxVeredaInt, ryVeredaInt, signoX);
+        const x2 = xEnElipse(y2, rxVeredaInt, ryVeredaInt, signoX);
+        const a1 = Math.atan2(y1, x1);
+        const a2 = Math.atan2(y2, x2);
+        huecosAngular.push({ inicio: Math.min(a1, a2), fin: Math.max(a1, a2) });
+      }
+    }
+
+    const esAnguloLibre = (angSigned: number): boolean =>
+      !huecosAngular.some((h) => angSigned >= h.inicio && angSigned <= h.fin);
+
+    // 1. Vereda curva del óvalo
+    const pasos = 280;
+    let segInt: Punto2D[] = [];
+    let segMid: Punto2D[] = [];
+    let segExt: Punto2D[] = [];
+
+    const cerrarSegmentoVereda = (): void => {
+      if (segInt.length >= 2 && segExt.length >= 2) {
+        const poligono: Punto2D[] = [...segExt, ...[...segInt].reverse()];
+        this.dibujarPoligonoRelleno(ctx, poligono, aPantalla, rellenoVereda, null, 0);
+        this.dibujarPolilinea(ctx, segInt, aPantalla, bordePrincipal, grosorBorde);
+        this.dibujarPolilinea(ctx, segMid, aPantalla, bordeSecundario, grosorBorde * 0.75);
+        this.dibujarPolilinea(ctx, segExt, aPantalla, bordePrincipal, grosorBorde);
+
+        ctx.strokeStyle = trazoAchurado;
+        ctx.lineWidth = Math.max(0.7, 0.06 * escalaPxPorMetro);
+        const totalPts = Math.min(segInt.length, segExt.length);
+        for (let k = 0; k < totalPts - 1; k += 2) {
+          const pA = aPantalla(segInt[k]);
+          const pB = aPantalla(segExt[k + 1]);
+          ctx.beginPath();
+          ctx.moveTo(pA.x, pA.y);
+          ctx.lineTo(pB.x, pB.y);
+          ctx.stroke();
+        }
+      }
+      segInt = [];
+      segMid = [];
+      segExt = [];
+    };
+
+    for (let i = 0; i <= pasos; i++) {
+      const rawAng = (i / pasos) * Math.PI * 2;
+      const angSigned = rawAng > Math.PI ? rawAng - Math.PI * 2 : rawAng;
+
+      if (esAnguloLibre(angSigned)) {
+        segInt.push({ x: rxVeredaInt * Math.cos(rawAng), y: ryVeredaInt * Math.sin(rawAng) });
+        segMid.push({
+          x: (rxVeredaInt + anchoVeredaM * 0.5) * Math.cos(rawAng),
+          y: (ryVeredaInt + anchoVeredaM * 0.5) * Math.sin(rawAng)
+        });
+        segExt.push({ x: rxVeredaExt * Math.cos(rawAng), y: ryVeredaExt * Math.sin(rawAng) });
+      } else {
+        cerrarSegmentoVereda();
+      }
+    }
+    cerrarSegmentoVereda();
+
+    // 2. Entradas y salidas verticales (norte y sur)
+    const grosorBarraPx = Math.max(2.0, 0.28 * escalaPxPorMetro);
+    const radioArbolPequeno = Math.max(2.5, 0.28 * escalaPxPorMetro);
+    let idxArbol = 0;
+
+    for (const ramal of ramalesLaterales) {
+      if (ramal.length < 4) continue;
+      const xs = ramal.map((p) => p.x);
+      const ys = ramal.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      // Lado izquierdo (-X) y lado derecho (+X) de cada ramal vertical:
+    // - Si el ramal está a la izquierda (maxX <= 0), su borde interno es el derecho (+X).
+    // - Si el ramal está a la derecha (minX >= 0), su borde interno es el izquierdo (-X).
+    const lateralesX = [
+      {
+        esInteriorHaciaCentro: minX >= 0,
+        xVerdeIni: minX - holguraSardinelM - anchoFajaVerdeM,
+        xVerdeFin: minX - holguraSardinelM,
+        xVeredaIni: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM - anchoVeredaM,
+        xVeredaFin: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM
+      },
+      {
+        esInteriorHaciaCentro: maxX <= 0,
+        xVerdeIni: maxX + holguraSardinelM,
+        xVerdeFin: maxX + holguraSardinelM + anchoFajaVerdeM,
+        xVeredaIni: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM,
+        xVeredaFin: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM + anchoVeredaM
+      }
+    ];
+
+      for (const lat of lateralesX) {
+        if (lat.esInteriorHaciaCentro) {
+          continue;
+        }
+
+        const xMidVereda = (lat.xVeredaIni + lat.xVeredaFin) * 0.5;
+        const xMidVerde = (lat.xVerdeIni + lat.xVerdeFin) * 0.5;
+
+        for (const signoY of [1, -1] as const) {
+          const yIntIni = yEnElipse(lat.xVeredaIni, ryVeredaInt, rxVeredaInt, signoY);
+          const yIntFin = yEnElipse(lat.xVeredaFin, ryVeredaInt, rxVeredaInt, signoY);
+          const yExtIni = yEnElipse(lat.xVeredaIni, ryVeredaExt, rxVeredaExt, signoY);
+          const yExtFin = yEnElipse(lat.xVeredaFin, ryVeredaExt, rxVeredaExt, signoY);
+
+          const yAnclaje =
+            signoY > 0
+              ? Math.min(yIntIni, yIntFin, yExtIni, yExtFin)
+              : Math.max(yIntIni, yIntFin, yExtIni, yExtFin);
+
+          const yDesde = signoY > 0 ? Math.max(minY, yAnclaje) : minY;
+          const yHasta = signoY > 0 ? maxY : Math.min(maxY, yAnclaje);
+          if (yHasta - yDesde < 0.8) continue;
+
+          // Área verde pegada a la pista en la entrada/salida (borde externo)
+          const yVerdeIni = signoY > 0 ? yDesde + 1.8 : yDesde + 0.8;
+          const yVerdeFin = signoY > 0 ? yHasta - 0.8 : yHasta - 1.8;
+          if (yVerdeFin - yVerdeIni >= 2.2) {
+            this.dibujarPoligonoRelleno(
+              ctx,
+              [
+                { x: lat.xVerdeIni, y: yVerdeIni },
+                { x: lat.xVerdeFin, y: yVerdeIni },
+                { x: lat.xVerdeFin, y: yVerdeFin },
+                { x: lat.xVerdeIni, y: yVerdeFin }
+              ],
+              aPantalla,
+              rellenoVerdeEntradaSalida,
+              bordeVerdeEntradaSalida,
+              grosorBorde * 0.85
+            );
+
+            for (let yArb = yVerdeIni + 1.6; yArb <= yVerdeFin - 1.6; yArb += 5.0) {
+              const ptArb = aPantalla({ x: xMidVerde, y: yArb });
+              this.dibujarArbolCenital(
+                ctx,
+                ptArb.x,
+                ptArb.y,
+                radioArbolPequeno,
+                idxArbol++,
+                '#22c55e',
+                '#14532d'
+              );
+            }
+          }
+
+          // Vereda más afuera (después del área verde)
+          this.dibujarPoligonoRelleno(
+            ctx,
+            [
+              { x: lat.xVeredaIni, y: yDesde },
+              { x: lat.xVeredaFin, y: yDesde },
+              { x: lat.xVeredaFin, y: yHasta },
+              { x: lat.xVeredaIni, y: yHasta }
+            ],
+            aPantalla,
+            rellenoVereda,
+            null,
+            0
+          );
+
+          for (const [xLinea, grosor, color] of [
+            [lat.xVeredaIni, grosorBorde, bordePrincipal],
+            [xMidVereda, grosorBorde * 0.75, bordeSecundario],
+            [lat.xVeredaFin, grosorBorde, bordePrincipal]
+          ] as const) {
+            this.dibujarPolilinea(
+              ctx,
+              [
+                { x: xLinea, y: yDesde },
+                { x: xLinea, y: yHasta }
+              ],
+              aPantalla,
+              color,
+              grosor
+            );
+          }
+
+          const yCruce = signoY > 0 ? yDesde + 0.55 : yHasta - 0.55;
+          for (let xB = lat.xVeredaIni + 0.2; xB <= lat.xVeredaFin - 0.2; xB += 0.45) {
+            const pSup = aPantalla({ x: xB, y: yCruce + 0.35 });
+            const pInf = aPantalla({ x: xB, y: yCruce - 0.35 });
+            const altoPx = Math.max(3, Math.abs(pInf.y - pSup.y));
+            ctx.fillStyle = colorPasePeatonal;
+            ctx.fillRect(pSup.x - grosorBarraPx * 0.5, pSup.y, grosorBarraPx, altoPx);
+          }
+
+          ctx.strokeStyle = trazoAchurado;
+          ctx.lineWidth = Math.max(0.7, 0.06 * escalaPxPorMetro);
+          for (let y = yDesde + 1.0; y <= yHasta - 1.0; y += 1.6) {
+            const pA = aPantalla({ x: lat.xVeredaIni, y });
+            const pB = aPantalla({ x: lat.xVeredaFin, y: y + 0.9 });
+            ctx.beginPath();
+            ctx.moveTo(pA.x, pA.y);
+            ctx.lineTo(pB.x, pB.y);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 3. Entradas y salidas horizontales (este y oeste):
+    // Quitamos área verde y línea peatonal SOLO en los bordes INTERIORES (hacia y = 0),
+    // y mantenemos PISTA -> ÁREA VERDE -> VEREDA en los bordes EXTERIORES.
+    for (const viaX of viasHorizontales) {
+      if (viaX.length < 4) continue;
+      const xs = viaX.map((p) => p.x);
+      const ys = viaX.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      const lateralesY = [
+        {
+          // Borde inferior (-Y): es INTERIOR si la vía está por encima del centro (minY >= 0)
+          esInteriorHaciaCentro: minY >= 0,
+          yVerdeIni: minY - holguraSardinelM - anchoFajaVerdeM,
+          yVerdeFin: minY - holguraSardinelM,
+          yVeredaIni: minY - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM - anchoVeredaM,
+          yVeredaFin: minY - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM
+        },
+        {
+          // Borde superior (+Y): es INTERIOR si la vía está por debajo del centro (maxY <= 0)
+          esInteriorHaciaCentro: maxY <= 0,
+          yVerdeIni: maxY + holguraSardinelM,
+          yVerdeFin: maxY + holguraSardinelM + anchoFajaVerdeM,
+          yVeredaIni: maxY + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM,
+          yVeredaFin: maxY + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM + anchoVeredaM
+        }
+      ];
+
+      for (const lat of lateralesY) {
+        if (lat.esInteriorHaciaCentro) {
+          continue;
+        }
+
+        const yMidVereda = (lat.yVeredaIni + lat.yVeredaFin) * 0.5;
+        const yMidVerde = (lat.yVerdeIni + lat.yVerdeFin) * 0.5;
+
+        for (const signoX of [1, -1] as const) {
+          const xIntIni = xEnElipse(lat.yVeredaIni, rxVeredaInt, ryVeredaInt, signoX);
+          const xIntFin = xEnElipse(lat.yVeredaFin, rxVeredaInt, ryVeredaInt, signoX);
+          const xExtIni = xEnElipse(lat.yVeredaIni, rxVeredaExt, ryVeredaExt, signoX);
+          const xExtFin = xEnElipse(lat.yVeredaFin, rxVeredaExt, ryVeredaExt, signoX);
+
+          const xAnclaje =
+            signoX > 0
+              ? Math.min(xIntIni, xIntFin, xExtIni, xExtFin)
+              : Math.max(xIntIni, xIntFin, xExtIni, xExtFin);
+
+          const xDesde = signoX > 0 ? Math.max(minX, xAnclaje) : minX;
+          const xHasta = signoX > 0 ? maxX : Math.min(maxX, xAnclaje);
+          if (xHasta - xDesde < 0.8) continue;
+
+          // Área verde pegada a la pista en la entrada/salida (borde externo)
+          const xVerdeIni = signoX > 0 ? xDesde + 1.8 : xDesde + 0.8;
+          const xVerdeFin = signoX > 0 ? xHasta - 0.8 : xHasta - 1.8;
+          if (xVerdeFin - xVerdeIni >= 2.2) {
+            this.dibujarPoligonoRelleno(
+              ctx,
+              [
+                { x: xVerdeIni, y: lat.yVerdeIni },
+                { x: xVerdeFin, y: lat.yVerdeIni },
+                { x: xVerdeFin, y: lat.yVerdeFin },
+                { x: xVerdeIni, y: lat.yVerdeFin }
+              ],
+              aPantalla,
+              rellenoVerdeEntradaSalida,
+              bordeVerdeEntradaSalida,
+              grosorBorde * 0.85
+            );
+
+            for (let xArb = xVerdeIni + 1.6; xArb <= xVerdeFin - 1.6; xArb += 5.0) {
+              const ptArb = aPantalla({ x: xArb, y: yMidVerde });
+              this.dibujarArbolCenital(
+                ctx,
+                ptArb.x,
+                ptArb.y,
+                radioArbolPequeno,
+                idxArbol++,
+                '#22c55e',
+                '#14532d'
+              );
+            }
+          }
+
+          // Vereda más afuera (después del área verde, en borde externo)
+          this.dibujarPoligonoRelleno(
+            ctx,
+            [
+              { x: xDesde, y: lat.yVeredaIni },
+              { x: xHasta, y: lat.yVeredaIni },
+              { x: xHasta, y: lat.yVeredaFin },
+              { x: xDesde, y: lat.yVeredaFin }
+            ],
+            aPantalla,
+            rellenoVereda,
+            null,
+            0
+          );
+
+          for (const [yLinea, grosor, color] of [
+            [lat.yVeredaIni, grosorBorde, bordePrincipal],
+            [yMidVereda, grosorBorde * 0.75, bordeSecundario],
+            [lat.yVeredaFin, grosorBorde, bordePrincipal]
+          ] as const) {
+            this.dibujarPolilinea(
+              ctx,
+              [
+                { x: xDesde, y: yLinea },
+                { x: xHasta, y: yLinea }
+              ],
+              aPantalla,
+              color,
+              grosor
+            );
+          }
+
+          const xCruce = signoX > 0 ? xDesde + 0.55 : xHasta - 0.55;
+          for (let yB = lat.yVeredaIni + 0.2; yB <= lat.yVeredaFin - 0.2; yB += 0.45) {
+            const pIzq = aPantalla({ x: xCruce - 0.35, y: yB });
+            const pDer = aPantalla({ x: xCruce + 0.35, y: yB });
+            const anchoPx = Math.max(3, Math.abs(pDer.x - pIzq.x));
+            ctx.fillStyle = colorPasePeatonal;
+            ctx.fillRect(pIzq.x, pIzq.y - grosorBarraPx * 0.5, anchoPx, grosorBarraPx);
+          }
+
+          ctx.strokeStyle = trazoAchurado;
+          ctx.lineWidth = Math.max(0.7, 0.06 * escalaPxPorMetro);
+          for (let x = xDesde + 1.0; x <= xHasta - 1.0; x += 1.6) {
+            const pA = aPantalla({ x, y: lat.yVeredaIni });
+            const pB = aPantalla({ x: x + 0.9, y: lat.yVeredaFin });
+            ctx.beginPath();
+            ctx.moveTo(pA.x, pA.y);
+            ctx.lineTo(pB.x, pB.y);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
     ctx.restore();
   }
 }

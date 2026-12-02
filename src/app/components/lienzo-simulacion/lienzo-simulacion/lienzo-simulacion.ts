@@ -2556,25 +2556,15 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
 
-    const anchoFranja = maxX - minX;
-    const xCarril1 = minX + anchoFranja * 0.25;
-    const xCarril2 = minX + anchoFranja * 0.75;
+    // Solo visual: una única línea punteada al centro de la calzada, como se pinta en Perú.
+    // La trayectoria de los vehículos no depende de esta línea.
+    const xCentro = (minX + maxX) * 0.5;
 
     this.dibujarPolilinea(
       ctx,
       [
-        { x: xCarril1, y: minY },
-        { x: xCarril1, y: maxY }
-      ],
-      aPantalla,
-      color,
-      1.3
-    );
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: xCarril2, y: minY },
-        { x: xCarril2, y: maxY }
+        { x: xCentro, y: minY },
+        { x: xCentro, y: maxY }
       ],
       aPantalla,
       color,
@@ -2598,25 +2588,14 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
 
-    const altoFranja = maxY - minY;
-    const yCarril1 = minY + altoFranja * 0.25;
-    const yCarril2 = minY + altoFranja * 0.75;
+    // Solo visual: una única línea punteada al centro de la calzada
+    const yCentro = (minY + maxY) * 0.5;
 
     this.dibujarPolilinea(
       ctx,
       [
-        { x: minX, y: yCarril1 },
-        { x: maxX, y: yCarril1 }
-      ],
-      aPantalla,
-      color,
-      1.3
-    );
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: minX, y: yCarril2 },
-        { x: maxX, y: yCarril2 }
+        { x: minX, y: yCentro },
+        { x: maxX, y: yCentro }
       ],
       aPantalla,
       color,
@@ -3151,30 +3130,20 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       return;
     }
 
+    // Solo visual: una única línea punteada al centro del anillo
     const rxCentro = (medidas.rxExt + medidas.rxInt) * 0.5;
     const ryCentro = (medidas.ryExt + medidas.ryInt) * 0.5;
-    const anchoCalzada = Math.max(4.4, medidas.rxExt - medidas.rxInt);
-    const offsetCarril = anchoCalzada * 0.25;
 
     const pasos = 140;
-    const carrilInterno: Punto2D[] = [];
-    const carrilExterno: Punto2D[] = [];
-
+    const lineaCentral: Punto2D[] = [];
     for (let i = 0; i <= pasos; i++) {
       const ang = (i / pasos) * Math.PI * 2;
-      const rxIntC = Math.max(4, rxCentro - offsetCarril);
-      const ryIntC = Math.max(3, ryCentro - offsetCarril);
-      const rxExtC = rxCentro + offsetCarril;
-      const ryExtC = ryCentro + offsetCarril;
-
-      carrilInterno.push({ x: rxIntC * Math.cos(ang), y: ryIntC * Math.sin(ang) });
-      carrilExterno.push({ x: rxExtC * Math.cos(ang), y: ryExtC * Math.sin(ang) });
+      lineaCentral.push({ x: rxCentro * Math.cos(ang), y: ryCentro * Math.sin(ang) });
     }
 
     ctx.save();
     ctx.setLineDash([8, 7]);
-    this.dibujarPolilinea(ctx, carrilInterno, aPantalla, color, 1.4);
-    this.dibujarPolilinea(ctx, carrilExterno, aPantalla, color, 1.4);
+    this.dibujarPolilinea(ctx, lineaCentral, aPantalla, color, 1.4);
     ctx.restore();
   }
 

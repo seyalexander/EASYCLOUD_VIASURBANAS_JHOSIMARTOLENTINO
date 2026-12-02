@@ -645,6 +645,8 @@ export class PaginaSimulacion implements OnDestroy {
       };
     });
 
+    
+
     const posicionesActivas = estadosActuales.map((e) => ({
       pos: e.postura.posicionEjeTrasero,
       largo: e.spec.largoMetros
@@ -766,10 +768,25 @@ export class PaginaSimulacion implements OnDestroy {
 
       const siguienteProgreso = actor.progreso + paso;
 
-      // 3. Al completar recorrido, reaparece siempre por un extremo de ingreso libre
+      // 3. Al completar recorrido: si venía entrando al óvalo, continúa por su salida recta correspondiente
       if (siguienteProgreso >= 1) {
         if (!flujoContinuo) {
           return { ...actor, progreso: 1, detenidoPorSemaforo: false };
+        }
+
+        const rutaSalida = this.obtenerRutaSalidaCorrespondiente(actor.ruta);
+        if (rutaSalida) {
+          const carrilSalida = this.obtenerCarrilSegunSentidoPeru(
+            rutaSalida,
+            actor.carril
+          );
+          return {
+            ...actor,
+            ruta: rutaSalida,
+            carril: carrilSalida,
+            progreso: 0,
+            detenidoPorSemaforo: false
+          };
         }
 
         const nuevaRuta =
@@ -849,5 +866,20 @@ export class PaginaSimulacion implements OnDestroy {
       this.idFrameAnimacion = null;
     }
     this.marcaTiempoAnterior = null;
+  }
+
+  private obtenerRutaSalidaCorrespondiente(rutaEntrada: RutaOvalo): RutaOvalo | null {
+    switch (rutaEntrada) {
+      case 'norte-a-ovalo':
+        return 'ovalo-a-este';
+      case 'este-a-ovalo':
+        return 'ovalo-a-norte';
+      case 'sur-a-ovalo':
+        return 'ovalo-a-oeste';
+      case 'oeste-a-ovalo':
+        return 'ovalo-a-sur';
+      default:
+        return null;
+    }
   }
 }

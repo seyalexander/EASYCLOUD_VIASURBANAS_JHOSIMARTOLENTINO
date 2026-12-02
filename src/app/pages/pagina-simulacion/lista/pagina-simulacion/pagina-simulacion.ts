@@ -60,7 +60,7 @@ interface EstadoActorEvaluado {
  * y reaparecen en el centro, por eso está desactivado: todos entran por una vía de entrada
  * y salen por la vía de salida correspondiente.
  */
-const PERMITIR_PASO_INFERIOR: boolean = false;
+const PERMITIR_PASO_INFERIOR: boolean = true;
 
 const TODAS_LAS_RUTAS: RutaOvalo[] = [
   'ovalo-perimetral',

@@ -26,6 +26,7 @@ import {
   ColorSemaforo,
   ConfiguracionTrafico,
   ModoMovimiento,
+  PosturaVehiculo,
   SemaforoInterseccion,
   VehiculoEnEscena
 } from '../../../../core/modelos/modelo-simulacion';
@@ -38,7 +39,28 @@ interface EstadoActorInterno {
   progreso: number;
   factorVelocidad: number;
   detenidoPorSemaforo?: boolean;
+  /** false = el vehículo está fuera del mapa esperando volver a entrar por una vía de entrada. */
+  activo?: boolean;
+  /** Segundos de espera antes de intentar entrar de nuevo (solo si activo === false). */
+  esperaSegundos?: number;
 }
+
+interface EstadoActorEvaluado {
+  actor: EstadoActorInterno;
+  spec: EspecificacionVehiculo;
+  longitudRuta: number;
+  /** Fracción del recorrido (0..1) que corresponde al tramo de entrada, donde actúan los semáforos. */
+  fraccionEntrada: number;
+  postura: PosturaVehiculo;
+}
+
+/**
+ * Si es true, también circulan vehículos por las vías rectas que pasan por debajo del óvalo
+ * (norte-a-sur y sur-a-norte). Esos vehículos se ocultan al cruzar bajo el tablero del óvalo
+ * y reaparecen en el centro, por eso está desactivado: todos entran por una vía de entrada
+ * y salen por la vía de salida correspondiente.
+ */
+const PERMITIR_PASO_INFERIOR: boolean = false;
 
 const TODAS_LAS_RUTAS: RutaOvalo[] = [
   'ovalo-perimetral',
@@ -56,18 +78,21 @@ const TODAS_LAS_RUTAS: RutaOvalo[] = [
   'ovalo-a-este'
 ];
 
+/** Vías de entrada al óvalo (siempre se entra por aquí y se sale por la salida correspondiente). */
+const RUTAS_INGRESO_OVALO: RutaOvalo[] = [
+  'norte-a-ovalo',
+  'sur-a-ovalo',
+  'oeste-a-ovalo',
+  'este-a-ovalo'
+];
+
 /**
  * Rutas de ingreso directo desde los extremos exteriores de las vías.
  * En Perú: subida hacia el Norte por la derecha (+X), bajada hacia el Sur por la izquierda (-X).
  */
-const RUTAS_INGRESO_EXTREMOS: RutaOvalo[] = [
-  'norte-a-ovalo',
-  'sur-a-ovalo',
-  'oeste-a-ovalo',
-  'este-a-ovalo',
-  'norte-a-sur',
-  'sur-a-norte'
-];
+const RUTAS_INGRESO_EXTREMOS: RutaOvalo[] = PERMITIR_PASO_INFERIOR
+  ? [...RUTAS_INGRESO_OVALO, 'norte-a-sur', 'sur-a-norte']
+  : RUTAS_INGRESO_OVALO;
 
 @Component({
   selector: 'app-pagina-simulacion',
@@ -131,7 +156,9 @@ export class PaginaSimulacion implements OnDestroy {
       carril: 1,
       progreso: 0,
       factorVelocidad: 1,
-      detenidoPorSemaforo: false
+      detenidoPorSemaforo: false,
+      activo: true,
+      esperaSegundos: 0
     }
   ]);
 
@@ -145,13 +172,53 @@ export class PaginaSimulacion implements OnDestroy {
     this.servicioGeometria.calcularGeometria(this.parametrosCurva())
   );
 
-  public readonly posturaActual = computed(() =>
-    this.servicioCinematica.calcularPosturaEnProgreso(
-      this.geometriaActual(),
-      this.vehiculoActual(),
-      this.progreso()
-    )
-  );
+  /**
+   * Geometría de cada ruta y carril. Las rutas de entrada al óvalo se componen con su vía de
+   * salida en UN solo recorrido continuo (entrada → óvalo → salida), así el vehículo nunca
+   * salta de un punto a otro ni cambia de ruta a mitad de camino.
+   * Se recalcula solo cuando cambian los parámetros de la curva (no en cada cuadro).
+   */
+  private readonly mapaGeometrias = computed<Map<string, ResultadoGeometriaCurva>>(() => {
+    const base = this.parametrosCurva();
+    const carriles: NumeroCarril[] = [1, 2];
+
+    const crudas = new Map<string, ResultadoGeometriaCurva>();
+    for (const ruta of TODAS_LAS_RUTAS) {
+      for (const carril of carriles) {
+        crudas.set(
+          `${ruta}:${carril}`,
+          this.servicioGeometria.calcularGeometriaParaRuta(base, ruta, carril)
+        );
+      }
+    }
+
+    const anillos: Punto2D[][] = carriles.map(
+      (carril) =>
+        crudas.get(`ovalo-perimetral:${carril}`)?.puntosEje ??
+        this.servicioGeometria.calcularGeometriaParaRuta(base, 'ovalo-perimetral', carril)
+          .puntosEje
+    );
+
+    const mapa = new Map<string, ResultadoGeometriaCurva>();
+    for (const ruta of TODAS_LAS_RUTAS) {
+      for (const carril of carriles) {
+        const clave = `${ruta}:${carril}`;
+        const cruda = crudas.get(clave) as ResultadoGeometriaCurva;
+        const rutaSalida = this.obtenerRutaSalidaCorrespondiente(ruta);
+
+        if (!rutaSalida) {
+          mapa.set(clave, cruda);
+          continue;
+        }
+
+        const carrilSalida = this.obtenerCarrilSegunSentidoPeru(rutaSalida, carril);
+        const salida = crudas.get(`${rutaSalida}:${carrilSalida}`);
+        mapa.set(clave, salida ? this.componerRutaCompleta(cruda, salida, anillos) : cruda);
+      }
+    }
+
+    return mapa;
+  });
 
   public readonly semaforos = computed<SemaforoInterseccion[]>(() => {
     const base = this.parametrosCurva();
@@ -234,32 +301,51 @@ export class PaginaSimulacion implements OnDestroy {
     ];
   });
 
+  /** Solo los vehículos que están dentro del mapa (los que esperan para entrar no se dibujan). */
   public readonly vehiculosEnEscena = computed<VehiculoEnEscena[]>(() => {
     const actores = this.actoresInternos();
     const catalogo = this.listaVehiculos();
-    const mapaGeom = this.obtenerMapaGeometriasPorRuta();
+    const mapaGeom = this.mapaGeometrias();
     const geomBase = this.geometriaActual();
 
-    return actores.map((actor) => {
-      const spec =
-        catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculoActual();
-      const geomRuta =
-        mapaGeom.get(`${actor.ruta}:${actor.carril}`) ?? geomBase;
-      const postura = this.servicioCinematica.calcularPosturaEnProgreso(
-        geomRuta,
-        spec,
-        actor.progreso
-      );
-      return {
-        ...actor,
-        postura
-      };
-    });
+    return actores
+      .filter((actor) => actor.activo !== false)
+      .map((actor) => {
+        const spec =
+          catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculoActual();
+        const geomRuta = mapaGeom.get(`${actor.ruta}:${actor.carril}`) ?? geomBase;
+        const postura = this.servicioCinematica.calcularPosturaEnProgreso(
+          geomRuta,
+          spec,
+          actor.progreso
+        );
+        return {
+          ...actor,
+          postura
+        };
+      });
+  });
+
+  public readonly posturaActual = computed(() => {
+    const principal = this.vehiculosEnEscena().find(
+      (v) => v.idInstancia === 'veh-principal'
+    );
+    if (principal) {
+      return principal.postura;
+    }
+    return this.servicioCinematica.calcularPosturaEnProgreso(
+      this.geometriaActual(),
+      this.vehiculoActual(),
+      this.progreso()
+    );
   });
 
   private idFrameAnimacion: number | null = null;
   private marcaTiempoAnterior: number | null = null;
   private contadorInstancias = 1;
+
+  /** Fracción del recorrido compuesto que corresponde al tramo de entrada (por geometría). */
+  private readonly fraccionEntradaPorGeometria = new WeakMap<ResultadoGeometriaCurva, number>();
 
   constructor() {
     effect(() => {
@@ -336,6 +422,13 @@ export class PaginaSimulacion implements OnDestroy {
   public alAlternarReproduccion(): void {
     if (this.progreso() >= 1 && this.configuracionTrafico().cantidadVehiculos === 1) {
       this.progreso.set(0);
+      this.actoresInternos.update((lista) =>
+        lista.map((actor, indice) =>
+          indice === 0
+            ? { ...actor, progreso: 0, activo: true, detenidoPorSemaforo: false }
+            : actor
+        )
+      );
     }
     this.estaReproduciendo.update((estado) => !estado);
   }
@@ -352,7 +445,9 @@ export class PaginaSimulacion implements OnDestroy {
     this.progreso.set(acotado);
     this.actoresInternos.update((lista) =>
       lista.map((actor, indice) =>
-        indice === 0 ? { ...actor, progreso: acotado, detenidoPorSemaforo: false } : actor
+        indice === 0
+          ? { ...actor, progreso: acotado, activo: true, detenidoPorSemaforo: false }
+          : actor
       )
     );
   }
@@ -361,22 +456,69 @@ export class PaginaSimulacion implements OnDestroy {
     this.velocidad.set(nuevaVelocidad);
   }
 
+  /**
+   * Convierte cualquier ruta elegida en su vía de entrada al óvalo: los vehículos siempre
+   * ingresan por una vía de entrada (y salen por la salida correspondiente).
+   */
   private normalizarRutaIngresoDirecto(ruta: RutaOvalo): RutaOvalo {
     if (RUTAS_INGRESO_EXTREMOS.includes(ruta)) {
       return ruta;
     }
     switch (ruta) {
       case 'ovalo-a-norte':
+      case 'sur-a-norte':
         return 'sur-a-ovalo';
       case 'ovalo-a-sur':
+      case 'norte-a-sur':
         return 'norte-a-ovalo';
       case 'ovalo-a-este':
+      case 'oeste-a-este':
         return 'oeste-a-ovalo';
       case 'ovalo-a-oeste':
+      case 'este-a-oeste':
         return 'este-a-ovalo';
       default:
         return 'norte-a-ovalo';
     }
+  }
+
+  /**
+   * Une la ruta de entrada con la de salida en una sola geometría continua.
+   * Los bordes se concatenan con un punto NaN como separador (el servicio de cinemática lo
+   * interpreta como corte entre tramos).
+   */
+  private componerRutaCompleta(
+    entrada: ResultadoGeometriaCurva,
+    salida: ResultadoGeometriaCurva,
+    anillos: Punto2D[][]
+  ): ResultadoGeometriaCurva {
+    const puntosEje = this.servicioCinematica.unirTrayectorias(
+      entrada.puntosEje,
+      salida.puntosEje,
+      anillos
+    );
+    if (puntosEje.length < 2) {
+      return entrada;
+    }
+
+    const longitudTotal = this.servicioCinematica.longitudPolilinea(puntosEje);
+    const longitudEntrada = this.servicioCinematica.longitudPolilinea(
+      this.servicioCinematica.limpiarTrayectoria(entrada.puntosEje)
+    );
+
+    const separador: Punto2D = { x: Number.NaN, y: Number.NaN };
+    const compuesta: ResultadoGeometriaCurva = {
+      ...entrada,
+      puntosEje,
+      puntosBordeInterno: [...entrada.puntosBordeInterno, separador, ...salida.puntosBordeInterno],
+      puntosBordeExterno: [...entrada.puntosBordeExterno, separador, ...salida.puntosBordeExterno],
+      longitudTotalRecorridoMetros: longitudTotal
+    };
+    this.fraccionEntradaPorGeometria.set(
+      compuesta,
+      longitudTotal > 0 ? Math.min(1, longitudEntrada / longitudTotal + 0.02) : 1
+    );
+    return compuesta;
   }
 
   private calcularProgresoEnY(
@@ -398,21 +540,6 @@ export class PaginaSimulacion implements OnDestroy {
       }
     }
     return Math.max(0.05, Math.min(0.92, mejorIdx / (pts.length - 1)));
-  }
-
-  private obtenerMapaGeometriasPorRuta(): Map<string, ResultadoGeometriaCurva> {
-    const base = this.parametrosCurva();
-    const mapa = new Map<string, ResultadoGeometriaCurva>();
-    const carriles: NumeroCarril[] = [1, 2];
-
-    for (const ruta of TODAS_LAS_RUTAS) {
-      for (const carril of carriles) {
-        const clave = `${ruta}:${carril}`;
-        const geom = this.servicioGeometria.calcularGeometriaParaRuta(base, ruta, carril);
-        mapa.set(clave, geom);
-      }
-    }
-    return mapa;
   }
 
   private obtenerCarrilSegunSentidoPeru(ruta: RutaOvalo, respaldo: NumeroCarril): NumeroCarril {
@@ -465,7 +592,7 @@ export class PaginaSimulacion implements OnDestroy {
     const idBase = this.idVehiculoSeleccionado();
     const carrilBase = this.parametrosCurva().carrilSeleccionado;
     const rutaBase = this.normalizarRutaIngresoDirecto(this.parametrosCurva().rutaOvalo);
-    const mapaGeom = this.obtenerMapaGeometriasPorRuta();
+    const mapaGeom = this.mapaGeometrias();
     const catalogo = this.listaVehiculos();
 
     const nuevos: EstadoActorInterno[] = [];
@@ -487,7 +614,9 @@ export class PaginaSimulacion implements OnDestroy {
           carril: carrilBase,
           progreso: 0,
           factorVelocidad: 1.0,
-          detenidoPorSemaforo: false
+          detenidoPorSemaforo: false,
+          activo: true,
+          esperaSegundos: 0
         });
         posicionesOcupadas.push({
           pos: post0.posicionEjeTrasero,
@@ -509,7 +638,6 @@ export class PaginaSimulacion implements OnDestroy {
         catalogo.find((v) => v.id === idVehiculoAsignado) ?? this.vehiculoActual();
       const geom = mapaGeom.get(`${rutaAsignada}:${carrilAsignado}`) ?? this.geometriaActual();
 
-      // Siempre inicia en el extremo de ingreso directo (progreso = 0) si está libre; si no, espera hasta que se libere
       const postExtremo = this.servicioCinematica.calcularPosturaEnProgreso(geom, spec, 0);
       const entradaLibre = this.estaPuntoLibreEnEntrada(
         postExtremo.posicionEjeTrasero,
@@ -524,6 +652,7 @@ export class PaginaSimulacion implements OnDestroy {
         });
       }
 
+      // Si la entrada está ocupada, el vehículo espera fuera del mapa y entra cuando haya hueco.
       nuevos.push({
         idInstancia: `veh-${++this.contadorInstancias}`,
         idVehiculo: idVehiculoAsignado,
@@ -534,7 +663,9 @@ export class PaginaSimulacion implements OnDestroy {
           config.modoTrafico === 'fluido-aleatorio'
             ? 0.92 + ((i * 5) % 4) * 0.05
             : 1.0,
-        detenidoPorSemaforo: false
+        detenidoPorSemaforo: false,
+        activo: entradaLibre,
+        esperaSegundos: entradaLibre ? 0 : 0.8 + i * 0.5
       });
     }
 
@@ -579,7 +710,8 @@ export class PaginaSimulacion implements OnDestroy {
         const actualizados = this.avanzarActoresContinuo(
           this.actoresInternos(),
           incrementoBase,
-          esFlujoContinuo
+          esFlujoContinuo,
+          deltaSegundos
         );
 
         this.actoresInternos.set(actualizados);
@@ -606,46 +738,155 @@ export class PaginaSimulacion implements OnDestroy {
     return semRuta === actorRuta;
   }
 
+  private evaluarActor(
+    actor: EstadoActorInterno,
+    catalogo: EspecificacionVehiculo[],
+    mapaGeom: Map<string, ResultadoGeometriaCurva>,
+    longBase: number
+  ): EstadoActorEvaluado {
+    const spec =
+      catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculoActual();
+    const geomRuta = mapaGeom.get(`${actor.ruta}:${actor.carril}`);
+    const longitudRuta = Math.max(
+      30,
+      geomRuta?.longitudTotalRecorridoMetros ?? longBase
+    );
+    const postura = this.servicioCinematica.calcularPosturaEnProgreso(
+      geomRuta ?? this.geometriaActual(),
+      spec,
+      actor.progreso
+    );
+    const fraccionEntrada = geomRuta
+      ? (this.fraccionEntradaPorGeometria.get(geomRuta) ?? 1)
+      : 1;
+    return { actor, spec, longitudRuta, fraccionEntrada, postura };
+  }
+
+  /**
+   * Intenta que un vehículo (que salió del mapa por su vía de salida) vuelva a entrar por el
+   * extremo de una vía de entrada. Devuelve null si la entrada está ocupada.
+   */
+  private intentarReingreso(
+    actor: EstadoActorInterno,
+    indice: number,
+    ocupadas: { pos: Punto2D; largo: number }[],
+    catalogo: EspecificacionVehiculo[],
+    mapaGeom: Map<string, ResultadoGeometriaCurva>,
+    config: ConfiguracionTrafico
+  ): EstadoActorInterno | null {
+    const rutaBaseDirecta = this.normalizarRutaIngresoDirecto(
+      this.parametrosCurva().rutaOvalo
+    );
+    const nuevaRuta =
+      indice === 0
+        ? rutaBaseDirecta
+        : this.elegirRutaIngresoExtremo(
+            indice + Math.floor(Math.random() * RUTAS_INGRESO_EXTREMOS.length),
+            config,
+            rutaBaseDirecta
+          );
+    const nuevoCarril = this.obtenerCarrilSegunSentidoPeru(
+      nuevaRuta,
+      indice === 0
+        ? this.parametrosCurva().carrilSeleccionado
+        : Math.random() < 0.5
+          ? 1
+          : 2
+    );
+    const nuevoTipo =
+      indice === 0
+        ? this.idVehiculoSeleccionado()
+        : config.modoTrafico === 'fluido-aleatorio'
+          ? this.elegirTipoAleatorio(
+              config.tiposHabilitados,
+              this.idVehiculoSeleccionado()
+            )
+          : this.idVehiculoSeleccionado();
+
+    const nuevaSpec = catalogo.find((v) => v.id === nuevoTipo) ?? this.vehiculoActual();
+    const nuevaGeom =
+      mapaGeom.get(`${nuevaRuta}:${nuevoCarril}`) ?? this.geometriaActual();
+    const postInicio = this.servicioCinematica.calcularPosturaEnProgreso(
+      nuevaGeom,
+      nuevaSpec,
+      0
+    );
+
+    if (
+      !this.estaPuntoLibreEnEntrada(
+        postInicio.posicionEjeTrasero,
+        nuevaSpec.largoMetros,
+        ocupadas
+      )
+    ) {
+      return null;
+    }
+
+    ocupadas.push({
+      pos: postInicio.posicionEjeTrasero,
+      largo: nuevaSpec.largoMetros
+    });
+
+    return {
+      ...actor,
+      idVehiculo: nuevoTipo,
+      ruta: nuevaRuta,
+      carril: nuevoCarril,
+      progreso: 0,
+      detenidoPorSemaforo: false,
+      activo: true,
+      esperaSegundos: 0
+    };
+  }
+
   private avanzarActoresContinuo(
     actores: EstadoActorInterno[],
     incrementoBase: number,
-    flujoContinuo: boolean
+    flujoContinuo: boolean,
+    deltaSegundos: number
   ): EstadoActorInterno[] {
     const config = this.configuracionTrafico();
     const catalogo = this.listaVehiculos();
-    const mapaGeom = this.obtenerMapaGeometriasPorRuta();
+    const mapaGeom = this.mapaGeometrias();
     const longBase = Math.max(40, this.geometriaActual().longitudTotalRecorridoMetros);
     const listaSemaforos = this.semaforos();
 
-    const estadosActuales = actores.map((actor) => {
-      const spec =
-        catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculoActual();
-      const geomRuta = mapaGeom.get(`${actor.ruta}:${actor.carril}`);
-      const longitudRuta = Math.max(
-        30,
-        geomRuta?.longitudTotalRecorridoMetros ?? longBase
-      );
-      const postura = this.servicioCinematica.calcularPosturaEnProgreso(
-        geomRuta ?? this.geometriaActual(),
-        spec,
-        actor.progreso
-      );
-      return {
-        actor,
-        spec,
-        geomRuta,
-        longitudRuta,
-        postura
-      };
-    });
+    // Solo los vehículos activos (dentro del mapa) se evalúan y participan en el tráfico.
+    const evaluados: (EstadoActorEvaluado | null)[] = actores.map((actor) =>
+      actor.activo === false ? null : this.evaluarActor(actor, catalogo, mapaGeom, longBase)
+    );
 
-    const posicionesActivas = estadosActuales.map((e) => ({
-      pos: e.postura.posicionEjeTrasero,
-      largo: e.spec.largoMetros
-    }));
+    const posicionesActivas: { pos: Punto2D; largo: number }[] = [];
+    for (const e of evaluados) {
+      if (e) {
+        posicionesActivas.push({
+          pos: e.postura.posicionEjeTrasero,
+          largo: e.spec.largoMetros
+        });
+      }
+    }
 
-    return estadosActuales.map((actual, indice) => {
-      const { actor, spec, longitudRuta, postura } = actual;
+    return actores.map((actorOriginal, indice) => {
+      const actual = evaluados[indice];
+
+      // --- Vehículo fuera del mapa: espera su turno y vuelve a entrar por una vía de entrada ---
+      if (!actual) {
+        const espera = (actorOriginal.esperaSegundos ?? 0) - deltaSegundos;
+        if (espera > 0) {
+          return { ...actorOriginal, esperaSegundos: espera };
+        }
+        const reingreso = this.intentarReingreso(
+          actorOriginal,
+          indice,
+          posicionesActivas,
+          catalogo,
+          mapaGeom,
+          config
+        );
+        return reingreso ?? { ...actorOriginal, esperaSegundos: 0.5 };
+      }
+
+      const { actor, spec, longitudRuta, fraccionEntrada, postura } = actual;
       const ajusteLongitud = longBase / longitudRuta;
       let paso = Math.max(0.0004, incrementoBase * actor.factorVelocidad * ajusteLongitud);
       let detenidoPorSemaforo = false;
@@ -659,12 +900,14 @@ export class PaginaSimulacion implements OnDestroy {
         postura.posicionEjeTrasero.y +
         dirY * Math.max(1, spec.largoMetros - spec.vueloTraseroMetros);
 
-      // 1. Control estricto de semáforo por distancia espacial real en metros
       const distanciaZonaFrenado = Math.max(10, spec.largoMetros + 8.5);
       const distanciaLineaDetencion = 2.4;
 
+      // Los semáforos regulan el tramo de entrada; ya dentro del óvalo no frenan al vehículo.
+      const enTramoDeEntrada = actor.progreso <= fraccionEntrada;
+
       for (const sem of listaSemaforos) {
-        if (!this.aplicaSemaforoARuta(sem.ruta, actor.ruta)) {
+        if (!enTramoDeEntrada || !this.aplicaSemaforoARuta(sem.ruta, actor.ruta)) {
           continue;
         }
         if (sem.estado !== 'rojo' && sem.estado !== 'amarillo') {
@@ -703,7 +946,6 @@ export class PaginaSimulacion implements OnDestroy {
         }
       }
 
-      // 2. Separación física respecto a vehículos que van delante
       if (!detenidoPorSemaforo && paso > 0) {
         const centroActualX =
           postura.posicionEjeTrasero.x +
@@ -714,11 +956,14 @@ export class PaginaSimulacion implements OnDestroy {
 
         let factorSeguimiento = 1;
 
-        for (let j = 0; j < estadosActuales.length; j++) {
+        for (let j = 0; j < evaluados.length; j++) {
           if (indice === j) {
             continue;
           }
-          const otro = estadosActuales[j];
+          const otro = evaluados[j];
+          if (!otro) {
+            continue;
+          }
           const otroDirX = Math.cos(otro.postura.anguloCarroceriaRad);
           const otroDirY = Math.sin(otro.postura.anguloCarroceriaRad);
           const otroCentroX =
@@ -759,88 +1004,22 @@ export class PaginaSimulacion implements OnDestroy {
 
       const siguienteProgreso = actor.progreso + paso;
 
-      // 3. Al completar recorrido: si venía entrando al óvalo, continúa por su salida recta correspondiente;
-      // al completar una ruta entera, siempre reaparece desde el extremo de una vía directa libre.
       if (siguienteProgreso >= 1) {
+        // El recorrido (entrada → óvalo → salida) ya terminó en el extremo de la vía de salida.
+
+        // Un solo vehículo: se queda al final de la vía de salida.
         if (!flujoContinuo) {
           return { ...actor, progreso: 1, detenidoPorSemaforo: false };
         }
 
-        const rutaSalida = this.obtenerRutaSalidaCorrespondiente(actor.ruta);
-        if (rutaSalida) {
-          const carrilSalida = this.obtenerCarrilSegunSentidoPeru(
-            rutaSalida,
-            actor.carril
-          );
-          return {
-            ...actor,
-            ruta: rutaSalida,
-            carril: carrilSalida,
-            progreso: 0,
-            detenidoPorSemaforo: false
-          };
-        }
-
-        const rutaBaseDirecta = this.normalizarRutaIngresoDirecto(
-          this.parametrosCurva().rutaOvalo
-        );
-        const nuevaRuta =
-          indice === 0
-            ? rutaBaseDirecta
-            : this.elegirRutaIngresoExtremo(
-                indice + Math.floor(Math.random() * RUTAS_INGRESO_EXTREMOS.length),
-                config,
-                rutaBaseDirecta
-              );
-        const nuevoCarril = this.obtenerCarrilSegunSentidoPeru(
-          nuevaRuta,
-          indice === 0
-            ? this.parametrosCurva().carrilSeleccionado
-            : Math.random() < 0.5
-              ? 1
-              : 2
-        );
-        const nuevoTipo =
-          indice === 0
-            ? this.idVehiculoSeleccionado()
-            : config.modoTrafico === 'fluido-aleatorio'
-              ? this.elegirTipoAleatorio(
-                  config.tiposHabilitados,
-                  this.idVehiculoSeleccionado()
-                )
-              : this.idVehiculoSeleccionado();
-
-        const nuevaSpec =
-          catalogo.find((v) => v.id === nuevoTipo) ?? this.vehiculoActual();
-        const nuevaGeom =
-          mapaGeom.get(`${nuevaRuta}:${nuevoCarril}`) ?? this.geometriaActual();
-        const postInicio = this.servicioCinematica.calcularPosturaEnProgreso(
-          nuevaGeom,
-          nuevaSpec,
-          0
-        );
-
-        if (
-          !this.estaPuntoLibreEnEntrada(
-            postInicio.posicionEjeTrasero,
-            nuevaSpec.largoMetros,
-            posicionesActivas
-          )
-        ) {
-          return {
-            ...actor,
-            progreso: 0.995,
-            detenidoPorSemaforo: false
-          };
-        }
-
+        // Flujo continuo: el vehículo sale del mapa por la vía de salida y vuelve a entrar,
+        // más tarde, por el extremo de una vía de entrada (nunca aparece dentro del óvalo).
         return {
           ...actor,
-          idVehiculo: nuevoTipo,
-          ruta: nuevaRuta,
-          carril: nuevoCarril,
           progreso: 0,
-          detenidoPorSemaforo: false
+          detenidoPorSemaforo: false,
+          activo: false,
+          esperaSegundos: 0.4 + Math.random() * 0.8
         };
       }
 

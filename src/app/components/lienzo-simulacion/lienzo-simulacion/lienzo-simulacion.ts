@@ -670,18 +670,34 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       return;
     }
 
-    const centroEntreViasX =
+    const xIzqBerma =
       viasVerticales.length >= 2
-        ? (Math.min(...viasVerticales[0].map((p) => p.x)) +
-            Math.max(...viasVerticales[1].map((p) => p.x))) *
-          0.5
-        : (Math.min(...todasLasX) + Math.max(...todasLasX)) * 0.5;
+        ? Math.max(...viasVerticales[0].map((p) => p.x))
+        : Math.min(...todasLasX);
+    const xDerBerma =
+      viasVerticales.length >= 2
+        ? Math.min(...viasVerticales[1].map((p) => p.x))
+        : Math.max(...todasLasX);
 
+    const centroEntreViasX = (xIzqBerma + xDerBerma) * 0.5;
     const minY = Math.min(...todasLasY);
     const maxY = Math.max(...todasLasY);
-
-    const radioCopa = Math.max(3.6, 0.42 * escalaPxPorMetro);
     const limitePuenteY = 3.6;
+
+    // 1. Área verde bien diferenciada con matices entrelazados y puntos verdes
+    this.dibujarTexturaVerdeBermaCentral(
+      ctx,
+      xIzqBerma,
+      xDerBerma,
+      minY,
+      maxY,
+      limitePuenteY,
+      aPantalla,
+      escalaPxPorMetro
+    );
+
+    // 2. Árboles detallados a lo largo de la berma
+    const radioCopa = Math.max(4.6, 0.56 * escalaPxPorMetro);
 
     let idx = 0;
     for (let y = minY + 3.5; y <= maxY - 3.5; y += 7.0) {
@@ -705,6 +721,138 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.restore();
   }
 
+  /**
+   * Área verde de la berma central con tono de césped distinguible del asfalto,
+   * matices entrelazados y puntos/motas verdes para mayor realismo.
+   */
+  private dibujarTexturaVerdeBermaCentral(
+    ctx: CanvasRenderingContext2D,
+    xIzqBerma: number,
+    xDerBerma: number,
+    minY: number,
+    maxY: number,
+    limitePuenteY: number,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    const anchoBerma = xDerBerma - xIzqBerma;
+    if (anchoBerma <= 0.4) return;
+
+    const tramosY: [number, number][] = [
+      [minY + 0.2, -limitePuenteY],
+      [limitePuenteY, maxY - 0.2]
+    ];
+
+    const grosorBordeBerma = Math.max(1.0, 0.09 * escalaPxPorMetro);
+
+    for (const [yDesde, yHasta] of tramosY) {
+      if (yHasta - yDesde <= 0.4) continue;
+
+      const pTopLeft = aPantalla({ x: xIzqBerma, y: yHasta });
+      const pBotRight = aPantalla({ x: xDerBerma, y: yDesde });
+      const xPx = pTopLeft.x;
+      const yPx = pTopLeft.y;
+      const anchoPx = Math.max(4, pBotRight.x - pTopLeft.x);
+      const altoPx = Math.max(4, pBotRight.y - pTopLeft.y);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(xPx, yPx, anchoPx, altoPx);
+      ctx.clip();
+
+      // Base sólida de área verde (más clara que el asfalto #0e141e)
+      ctx.fillStyle = '#1b4332';
+      ctx.fillRect(xPx, yPx, anchoPx, altoPx);
+
+      // Franja central de pasto más suave/realista
+      const padInterior = Math.max(1.5, anchoPx * 0.12);
+      ctx.fillStyle = '#24553d';
+      ctx.fillRect(
+        xPx + padInterior,
+        yPx,
+        Math.max(2, anchoPx - padInterior * 2),
+        altoPx
+      );
+
+      // Capas entrelazadas suaves (pasto entrecruzado y variación de tono)
+      const pasoEntrelazado = Math.max(10, 1.3 * escalaPxPorMetro);
+      ctx.lineWidth = Math.max(3, 0.45 * escalaPxPorMetro);
+      ctx.lineCap = 'round';
+
+      for (let sy = yPx - anchoPx; sy < yPx + altoPx + anchoPx; sy += pasoEntrelazado) {
+        ctx.strokeStyle = 'rgba(64, 145, 108, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(xPx, sy);
+        ctx.lineTo(xPx + anchoPx, sy + anchoPx * 0.65);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(15, 42, 29, 0.34)';
+        ctx.beginPath();
+        ctx.moveTo(xPx + anchoPx, sy);
+        ctx.lineTo(xPx, sy + anchoPx * 0.65);
+        ctx.stroke();
+      }
+
+      // Borde sutil de contención de la franja verde
+      ctx.strokeStyle = 'rgba(116, 198, 157, 0.45)';
+      ctx.lineWidth = grosorBordeBerma;
+      ctx.beginPath();
+      ctx.moveTo(xPx + padInterior, yPx);
+      ctx.lineTo(xPx + padInterior, yPx + altoPx);
+      ctx.moveTo(xPx + anchoPx - padInterior, yPx);
+      ctx.lineTo(xPx + anchoPx - padInterior, yPx + altoPx);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Puntos y motas verdes entrelazadas sobre el área verde
+    const margenX = anchoBerma * 0.14;
+    const xMin = xIzqBerma + margenX;
+    const xMax = xDerBerma - margenX;
+    const pasoY = 0.78;
+    const pasoX = Math.max(0.42, (xMax - xMin) / 4);
+
+    const tonosPuntos = [
+      'rgba(82, 183, 136, 0.58)',
+      'rgba(116, 198, 157, 0.48)',
+      'rgba(45, 106, 79, 0.68)',
+      'rgba(132, 169, 140, 0.45)'
+    ];
+
+    const radioPuntoBase = Math.max(1.2, 0.12 * escalaPxPorMetro);
+
+    let fila = 0;
+    for (let y = minY + 0.6; y <= maxY - 0.6; y += pasoY) {
+      fila++;
+      if (Math.abs(y) <= limitePuenteY) continue;
+
+      let col = 0;
+      for (let x = xMin; x <= xMax + 0.01; x += pasoX) {
+        col++;
+        const hash = Math.sin(fila * 12.9898 + col * 78.233) * 43758.5453;
+        const frac = hash - Math.floor(hash);
+        const offsetX = (frac - 0.5) * pasoX * 0.65;
+        const hashY = Math.sin(fila * 39.3467 + col * 11.135) * 24634.6345;
+        const fracY = hashY - Math.floor(hashY);
+        const offsetY = (fracY - 0.5) * pasoY * 0.65;
+
+        const pt = aPantalla({ x: x + offsetX, y: y + offsetY });
+        const colorPunto = tonosPuntos[(fila + col * 2) % tonosPuntos.length];
+        const radioPunto = radioPuntoBase * (0.72 + frac * 0.75);
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, radioPunto, 0, Math.PI * 2);
+        ctx.fillStyle = colorPunto;
+        ctx.fill();
+      }
+    }
+  }
+
+  /**
+   * Árbol cenital más orgánico y frondoso: sombra desplazada, grupos de hojas
+   * asimétricos en varios tonos, ramas interiores visibles y brotes superiores.
+   */
   private dibujarArbolCenital(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -716,26 +864,75 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   ): void {
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate((variante * Math.PI) / 4);
+    ctx.rotate((variante * 1.15) % (Math.PI * 2));
 
-    const lobulos = 3;
-    for (let i = 0; i < lobulos; i++) {
-      const ang = (i / lobulos) * Math.PI * 2;
-      const lx = Math.cos(ang) * (radio * 0.35);
-      const ly = Math.sin(ang) * (radio * 0.35);
+    // Sombra suave asimétrica sobre la berma
+    ctx.beginPath();
+    ctx.ellipse(radio * 0.22, radio * 0.26, radio * 1.04, radio * 0.92, 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.58)';
+    ctx.fill();
+
+    // Ramas interiores visibles antes de las capas densas de hojas
+    ctx.strokeStyle = '#3f2e21';
+    ctx.lineWidth = Math.max(1.0, radio * 0.14);
+    ctx.lineCap = 'round';
+    const angulosRamas = [-2.2, -0.8, 0.6, 1.9, 2.9];
+    for (const angR of angulosRamas) {
       ctx.beginPath();
-      ctx.arc(lx, ly, radio * 0.65, 0, Math.PI * 2);
-      ctx.fillStyle = i === 0 ? colorClaro : '#16a34a';
-      ctx.fill();
-      ctx.strokeStyle = colorOscuro;
-      ctx.lineWidth = 0.8;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(angR) * radio * 0.68, Math.sin(angR) * radio * 0.68);
       ctx.stroke();
     }
 
+    // Grupos de hojas / racimos alrededor de la copa
+    const racimos = [
+      { dx: -0.45, dy: -0.35, rx: 0.44, ry: 0.34, rot: -0.4, fill: '#15803d' },
+      { dx: 0.46, dy: -0.3, rx: 0.42, ry: 0.32, rot: 0.5, fill: '#166534' },
+      { dx: 0.42, dy: 0.38, rx: 0.45, ry: 0.33, rot: -0.3, fill: '#15803d' },
+      { dx: -0.44, dy: 0.35, rx: 0.4, ry: 0.31, rot: 0.4, fill: '#16a34a' },
+      { dx: 0.02, dy: -0.52, rx: 0.38, ry: 0.28, rot: 0.1, fill: '#16a34a' },
+      { dx: -0.05, dy: 0.48, rx: 0.36, ry: 0.27, rot: -0.2, fill: '#15803d' }
+    ];
+
+    for (const r of racimos) {
+      ctx.beginPath();
+      ctx.ellipse(
+        r.dx * radio,
+        r.dy * radio,
+        r.rx * radio,
+        r.ry * radio,
+        r.rot,
+        0,
+        Math.PI * 2
+      );
+      ctx.fillStyle = r.fill;
+      ctx.fill();
+      ctx.strokeStyle = colorOscuro;
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+
+    // Follaje central frondoso con gradiente tonal
     ctx.beginPath();
-    ctx.arc(0, 0, radio * 0.44, 0, Math.PI * 2);
-    ctx.fillStyle = '#4ade80';
+    ctx.ellipse(-radio * 0.08, -radio * 0.06, radio * 0.66, radio * 0.56, 0.25, 0, Math.PI * 2);
+    ctx.fillStyle = colorClaro;
     ctx.fill();
+    ctx.strokeStyle = colorOscuro;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Hojas / brotes destacados en la parte superior
+    const brotes = [
+      { x: -0.22, y: -0.18, r: 0.22, color: '#86efac' },
+      { x: 0.18, y: -0.12, r: 0.19, color: '#4ade80' },
+      { x: 0.04, y: 0.16, r: 0.17, color: '#86efac' }
+    ];
+    for (const b of brotes) {
+      ctx.beginPath();
+      ctx.arc(b.x * radio, b.y * radio, b.r * radio, 0, Math.PI * 2);
+      ctx.fillStyle = b.color;
+      ctx.fill();
+    }
 
     ctx.restore();
   }

@@ -113,22 +113,23 @@ export class PaginaSimulacion implements OnDestroy {
 
   public readonly idVehiculoSeleccionado = signal<IdVehiculo>('auto-compacto');
 
+  // Parámetros universales por defecto para óvalo circular perfecto apto para todo tipo de vehículo (incluyendo articulados WB-15 / WB-20)
   public readonly parametrosCurva = signal<ParametrosCurva>({
     tipoCurva: 'compuesta-3-radios',
     sentidoGiro: 'derecha',
     rutaOvalo: 'norte-a-ovalo',
     carrilSeleccionado: 1,
-    anchoCarrilMetros: 3.6,
-    semiejeXMetros: 42,
-    semiejeYMetros: 28,
+    anchoCarrilMetros: 4.5,
+    semiejeXMetros: 34,
+    semiejeYMetros: 34,
     anguloDeflexionGrados: 90,
-    radio1Metros: 22,
-    radio2Metros: 12,
-    radio3Metros: 20,
+    radio1Metros: 26,
+    radio2Metros: 15,
+    radio3Metros: 24,
     desplazamiento1Metros: 1.5,
     desplazamiento2Metros: 1.5,
-    anchoCalzadaMetros: 7.2,
-    longitudTramoRectoMetros: 14
+    anchoCalzadaMetros: 9.0,
+    longitudTramoRectoMetros: 16
   });
 
   public readonly configuracionTrafico = signal<ConfiguracionTrafico>({
@@ -238,8 +239,9 @@ export class PaginaSimulacion implements OnDestroy {
     const estadoFase2Amarillo: ColorSemaforo =
       fase < 26 ? 'rojo' : fase < 45 ? 'verde' : fase < 48 ? 'amarillo' : 'rojo';
 
-    const rx = base.semiejeXMetros;
-    const ry = base.semiejeYMetros;
+    const radioCircular = Math.max(base.semiejeXMetros, base.semiejeYMetros);
+    const rx = radioCircular;
+    const ry = radioCircular;
     const anchoDosCarriles = base.anchoCalzadaMetros;
     const separacionSentidos = Math.max(4.5, base.anchoCarrilMetros * 1.4);
     const xSubidaCentral = separacionSentidos / 2 + anchoDosCarriles / 2;
@@ -412,8 +414,15 @@ export class PaginaSimulacion implements OnDestroy {
     const calzadaCambio =
       nuevosParametros.anchoCalzadaMetros !== anteriores.anchoCalzadaMetros;
 
+    const radioCircular =
+      nuevosParametros.semiejeXMetros !== anteriores.semiejeXMetros
+        ? nuevosParametros.semiejeXMetros
+        : nuevosParametros.semiejeYMetros;
+
     this.parametrosCurva.set({
       ...nuevosParametros,
+      semiejeXMetros: radioCircular,
+      semiejeYMetros: radioCircular,
       anchoCarrilMetros: calzadaCambio
         ? Number((nuevosParametros.anchoCalzadaMetros / 2).toFixed(2))
         : nuevosParametros.anchoCarrilMetros

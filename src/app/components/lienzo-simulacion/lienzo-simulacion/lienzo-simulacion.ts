@@ -167,9 +167,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         aPantalla,
         transformacion.escalaPxPorMetro,
         colorFondo,
-        colorLineaBorde,
-        colorVerdePlano,
-        colorVerdeOscuro
+        colorLineaBorde
       );
     }
 
@@ -537,9 +535,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     aPantalla: (pt: Punto2D) => Punto2D,
     escalaPxPorMetro: number,
     colorRelleno: string,
-    colorBorde: string,
-    colorVerde: string,
-    colorVerdeOscuro: string
+    colorBorde: string
   ): void {
     const medidas = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
     if (!medidas) return;
@@ -556,20 +552,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.strokeStyle = colorBorde;
     ctx.lineWidth = 1.4;
     ctx.stroke();
-
-    const marcas = 12;
-    for (let i = 0; i < marcas; i++) {
-      const ang = (i / marcas) * Math.PI * 2;
-      const px = centroPx.x + (rxIntPx - 4) * Math.cos(ang);
-      const py = centroPx.y + (ryIntPx - 4) * Math.sin(ang);
-      ctx.beginPath();
-      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = colorVerde;
-      ctx.fill();
-      ctx.strokeStyle = colorVerdeOscuro;
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
     ctx.restore();
   }
 

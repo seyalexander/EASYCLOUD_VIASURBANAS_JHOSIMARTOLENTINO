@@ -98,9 +98,12 @@ export class ServicioGeometriaCurva {
 
     const anchoCalzadaEfectivo = Math.max(4.4, parametros.anchoCalzadaMetros);
     const anchoCarrilEfectivo = anchoCalzadaEfectivo / 2;
+    const radioCircularOvalo = Math.max(parametros.semiejeXMetros, parametros.semiejeYMetros);
 
     const parametrosEfectivos: ParametrosCurva = {
       ...parametros,
+      semiejeXMetros: radioCircularOvalo,
+      semiejeYMetros: radioCircularOvalo,
       anchoCalzadaMetros: anchoCalzadaEfectivo,
       anchoCarrilMetros: anchoCarrilEfectivo
     };
@@ -163,8 +166,11 @@ export class ServicioGeometriaCurva {
   ): ResultadoGeometriaCurva {
     const anchoCalzadaEfectivo = Math.max(4.4, parametros.anchoCalzadaMetros);
     const anchoCarrilEfectivo = anchoCalzadaEfectivo / 2;
+    const radioCircularOvalo = Math.max(parametros.semiejeXMetros, parametros.semiejeYMetros);
     const pEfectivos: ParametrosCurva = {
       ...parametros,
+      semiejeXMetros: radioCircularOvalo,
+      semiejeYMetros: radioCircularOvalo,
       rutaOvalo: ruta,
       carrilSeleccionado: carril,
       anchoCalzadaMetros: anchoCalzadaEfectivo,
@@ -235,16 +241,16 @@ export class ServicioGeometriaCurva {
 
     const anchoCarrilCalculado = Number(
       Math.max(
-        3.6,
+        4.5,
         vehiculo.anchoMetros + holguraPorLado * 2 + factorBarridoCurva
       ).toFixed(2)
     );
     const anchoCalzadaCalculada = Number((anchoCarrilCalculado * 2).toFixed(2));
 
     const radio2Ajustado = Number(
-      Math.max(6.0, vehiculo.radioMinimoGiroMetros).toFixed(1)
+      Math.max(15.0, vehiculo.radioMinimoGiroMetros).toFixed(1)
     );
-    const margenRadiosCompuestos = esVehiculoLargo ? 12 : 8;
+    const margenRadiosCompuestos = esVehiculoLargo ? 12 : 10;
     const radio1Ajustado = Number(
       Math.max(actuales.radio1Metros, radio2Ajustado + margenRadiosCompuestos).toFixed(1)
     );
@@ -252,20 +258,13 @@ export class ServicioGeometriaCurva {
       Math.max(actuales.radio3Metros, radio2Ajustado + margenRadiosCompuestos).toFixed(1)
     );
 
-    const semiejeXAjustado = Number(
+    // Óvalo circular perfecto (rx = ry) con radio universal apto para maniobras de cualquier vehículo
+    const radioOvaloCircularAjustado = Number(
       Math.max(
-        18,
-        radio2Ajustado * (esVehiculoLargo ? 3.2 : 2.8) +
-          vehiculo.largoMetros * (esVehiculoLargo ? 1.3 : 1.0) +
-          anchoCalzadaCalculada
-      ).toFixed(1)
-    );
-    const semiejeYAjustado = Number(
-      Math.max(
-        14,
-        radio2Ajustado * (esVehiculoLargo ? 2.4 : 2.0) +
-          vehiculo.largoMetros * (esVehiculoLargo ? 1.0 : 0.8) +
-          anchoCalzadaCalculada
+        34,
+        radio2Ajustado * 1.65 +
+          vehiculo.largoMetros * 0.65 +
+          anchoCalzadaCalculada * 0.5
       ).toFixed(1)
     );
 
@@ -276,14 +275,15 @@ export class ServicioGeometriaCurva {
       radio1Metros: radio1Ajustado,
       radio2Metros: radio2Ajustado,
       radio3Metros: radio3Ajustado,
-      semiejeXMetros: semiejeXAjustado,
-      semiejeYMetros: semiejeYAjustado
+      semiejeXMetros: radioOvaloCircularAjustado,
+      semiejeYMetros: radioOvaloCircularAjustado
     };
   }
 
   private obtenerGeometriaBaseVias(p: ParametrosCurva) {
-    const rx = p.semiejeXMetros;
-    const ry = p.semiejeYMetros;
+    const radioCircular = Math.max(p.semiejeXMetros, p.semiejeYMetros);
+    const rx = radioCircular;
+    const ry = radioCircular;
     const anchoDosCarriles = p.anchoCalzadaMetros;
     const separacionSentidos = Math.max(4.5, p.anchoCarrilMetros * 1.4);
     const extensionAcceso = Math.max(24, p.longitudTramoRectoMetros * 1.6);
@@ -370,7 +370,6 @@ export class ServicioGeometriaCurva {
     const {
       rx,
       ry,
-      anchoDosCarriles,
       extensionAcceso,
       xSubidaCentral,
       xBajadaCentral,
@@ -524,12 +523,18 @@ export class ServicioGeometriaCurva {
           y: ry * Math.sin(angEntrada)
         };
         const xCurvaInicio = Math.max(
-          xInicio + 1,
-          puntoContacto.x - Math.max(3, radioEmpalme * 0.5)
+          xInicio + 2,
+          puntoContacto.x - Math.max(4, radioEmpalme * 0.7)
         );
+        const tx = -rx * Math.sin(angEntrada);
+        const ty = ry * Math.cos(angEntrada);
+        const xControl =
+          Math.abs(ty) > 0.001
+            ? puntoContacto.x + (tx / ty) * (yCarril - puntoContacto.y)
+            : puntoContacto.x;
         const p0: Punto2D = { x: xCurvaInicio, y: yCarril };
         const p1: Punto2D = {
-          x: puntoContacto.x,
+          x: Math.min(puntoContacto.x, Math.max(xCurvaInicio, xControl)),
           y: yCarril
         };
 
@@ -541,14 +546,14 @@ export class ServicioGeometriaCurva {
           p0,
           p1,
           puntoContacto,
-          12
+          16
         );
         const anilloTramo = this.muestrearArcoElipse(
           rx,
           ry,
           angEntrada,
-          angEntrada + Math.PI * 0.3,
-          16
+          angEntrada + Math.PI * 0.45,
+          20
         );
 
         return [
@@ -592,55 +597,6 @@ export class ServicioGeometriaCurva {
           angEntrada,
           angEntrada + Math.PI * 0.3,
           16
-        );
-
-        return [
-          ...tramoAcceso,
-          ...curvaIncorporacion.slice(1),
-          ...anilloTramo.slice(1)
-        ];
-      }
-
-      case 'oeste-a-ovalo': {
-        const yCarril = yInferior;
-        const xInicio = -(rx + extensionAcceso);
-        const angEntrada = Math.PI * 1.12;
-        const puntoContacto: Punto2D = {
-          x: rx * Math.cos(angEntrada),
-          y: ry * Math.sin(angEntrada)
-        };
-        const xCurvaInicio = Math.max(
-          xInicio + 2,
-          puntoContacto.x - Math.max(4, radioEmpalme * 0.7)
-        );
-        const tx = -rx * Math.sin(angEntrada);
-        const ty = ry * Math.cos(angEntrada);
-        const xControl =
-          Math.abs(ty) > 0.001
-            ? puntoContacto.x + (tx / ty) * (yCarril - puntoContacto.y)
-            : puntoContacto.x;
-        const p0: Punto2D = { x: xCurvaInicio, y: yCarril };
-        const p1: Punto2D = {
-          x: Math.min(puntoContacto.x, Math.max(xCurvaInicio, xControl)),
-          y: yCarril
-        };
-
-        const tramoAcceso = this.muestrearSegmentos([
-          { x: xInicio, y: yCarril },
-          p0
-        ]);
-        const curvaIncorporacion = this.muestrearCurvaCuadratica(
-          p0,
-          p1,
-          puntoContacto,
-          16
-        );
-        const anilloTramo = this.muestrearArcoElipse(
-          rx,
-          ry,
-          angEntrada,
-          angEntrada + Math.PI * 0.45,
-          20
         );
 
         return [

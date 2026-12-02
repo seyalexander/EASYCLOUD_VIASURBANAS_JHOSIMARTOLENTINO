@@ -195,7 +195,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // Árboles compactos vistos desde arriba únicamente en las vías centrales verticales
+    // Árboles en una sola franja central entre las dos vías verticales
     this.dibujarArbolesViasCentrales(
       ctx,
       viasVerticales,
@@ -334,14 +334,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     const tamanoFlechaPx = Math.max(9, Math.min(20, 1.55 * escalaPxPorMetro));
 
-    // En franjas verticales:
-    // - xCarril1 es el carril izquierdo en pantalla (x menor)
-    // - xCarril2 es el carril derecho en pantalla (x mayor)
-    //
-    // Si el vehículo baja (y > 0 hacia y = 0, avance -Y):
-    //   su izquierda es xCarril1 (recto) y su derecha es xCarril2 (recto-derecha).
-    // Si el vehículo sube (y < 0 hacia y = 0, avance +Y):
-    //   su izquierda es xCarril2 (recto) y su derecha es xCarril1 (recto-derecha).
     for (const ramal of ramalesVerticales) {
       if (ramal.length < 4) continue;
       const xs = ramal.map((p) => p.x);
@@ -356,7 +348,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       const xCarril1 = minX + ancho * 0.25;
       const xCarril2 = minX + ancho * 0.75;
 
-      // Ramal superior de INGRESO (x < 0, y > 0, baja hacia el óvalo)
       if (centroX < 0 && maxY > medidas.ryExt + 3.5) {
         const yFlecha = Math.min(maxY - 2.8, medidas.ryExt + 4.4);
         this.dibujarFlechaCarril(
@@ -375,7 +366,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         );
       }
 
-      // Ramal inferior de INGRESO (x > 0, y < 0, sube hacia el óvalo)
       if (centroX > 0 && minY < -medidas.ryExt - 3.5) {
         const yFlecha = Math.max(minY + 2.8, -medidas.ryExt - 4.4);
         this.dibujarFlechaCarril(
@@ -395,14 +385,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       }
     }
 
-    // En franjas horizontales:
-    // - yCarril2 es el carril superior en pantalla (y mayor)
-    // - yCarril1 es el carril inferior en pantalla (y menor)
-    //
-    // Si va hacia +X (izquierda -> derecha):
-    //   izquierda del conductor es yCarril2 (recto), derecha es yCarril1 (recto-derecha).
-    // Si va hacia -X (derecha -> izquierda):
-    //   izquierda del conductor es yCarril1 (recto), derecha es yCarril2 (recto-derecha).
     for (const viaX of franjasHorizontales) {
       if (viaX.length < 4) continue;
       const xs = viaX.map((p) => p.x);
@@ -417,7 +399,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       const yCarril1 = minY + alto * 0.25;
       const yCarril2 = minY + alto * 0.75;
 
-      // Ingreso desde la izquierda hacia el óvalo (y < 0, avanza +X)
       if (centroY < 0 && minX < -medidas.rxExt - 3.5) {
         const xFlecha = Math.max(minX + 2.8, -medidas.rxExt - 4.4);
         this.dibujarFlechaCarril(
@@ -436,7 +417,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         );
       }
 
-      // Ingreso desde la derecha hacia el óvalo (y > 0, avanza -X)
       if (centroY > 0 && maxX > medidas.rxExt + 3.5) {
         const xFlecha = Math.min(maxX - 2.8, medidas.rxExt + 4.4);
         this.dibujarFlechaCarril(
@@ -466,8 +446,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   ): void {
     ctx.save();
     ctx.translate(centroPx.x, centroPx.y);
-    // En el mundo: +X es avance adelante, +Y es izquierda del conductor, -Y es derecha del conductor.
-    // Como en canvas +Y apunta hacia abajo, el vector local (xMundo, yMundo) en canvas es (xMundo, -yMundo).
     const anguloCanvas = Math.atan2(-Math.sin(anguloMundoRad), Math.cos(anguloMundoRad));
     ctx.rotate(anguloCanvas);
 
@@ -483,7 +461,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Flecha principal recta hacia adelante (+X local)
     ctx.beginPath();
     ctx.moveTo(-largo * 0.5, 0);
     ctx.lineTo(largo * 0.52 - cabezaLargo * 0.65, 0);
@@ -496,7 +473,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.closePath();
     ctx.fill();
 
-    // Ramal de giro a la derecha del conductor (-Y mundo => +Y en canvas)
     if (tipo === 'recto-derecha') {
       const xBase = -largo * 0.05;
       const yCurvaCanvas = largo * 0.42;
@@ -593,38 +569,44 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     colorFollajeClaro: string,
     colorFollajeOscuro: string
   ): void {
+    if (viasVerticales.length === 0) return;
+
     ctx.save();
 
-    for (const via of viasVerticales) {
-      if (via.length < 4) continue;
-      const xs = via.map((p) => p.x);
-      const ys = via.map((p) => p.y);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const centroX = (minX + maxX) * 0.5;
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
+    const todasLasX = viasVerticales.flatMap((via) => via.map((p) => p.x));
+    const todasLasY = viasVerticales.flatMap((via) => via.map((p) => p.y));
+    if (todasLasX.length === 0 || todasLasY.length === 0) {
+      ctx.restore();
+      return;
+    }
 
-      const anchoFranjaPx = Math.abs(maxX - minX) * escalaPxPorMetro;
-      const radioCopa = Math.max(
-        2.6,
-        Math.min(anchoFranjaPx * 0.14, 0.28 * escalaPxPorMetro)
+    // Franja única central entre ambas vías verticales (y centrada en X si solo hay una)
+    const centroEntreViasX =
+      viasVerticales.length >= 2
+        ? (Math.min(...viasVerticales[0].map((p) => p.x)) +
+            Math.max(...viasVerticales[1].map((p) => p.x))) *
+          0.5
+        : (Math.min(...todasLasX) + Math.max(...todasLasX)) * 0.5;
+
+    const minY = Math.min(...todasLasY);
+    const maxY = Math.max(...todasLasY);
+
+    // Un poco más notorios para que destaquen en el separador central
+    const radioCopa = Math.max(3.6, 0.42 * escalaPxPorMetro);
+
+    let idx = 0;
+    for (let y = minY + 3.5; y <= maxY - 3.5; y += 7.0) {
+      const pt = aPantalla({ x: centroEntreViasX, y });
+      this.dibujarArbolCenital(
+        ctx,
+        pt.x,
+        pt.y,
+        radioCopa,
+        idx,
+        colorFollajeClaro,
+        colorFollajeOscuro
       );
-
-      let idx = 0;
-      for (let y = minY + 3.2; y <= maxY - 3.2; y += 6.5) {
-        const pt = aPantalla({ x: centroX, y });
-        this.dibujarArbolCenital(
-          ctx,
-          pt.x,
-          pt.y,
-          radioCopa,
-          idx,
-          colorFollajeClaro,
-          colorFollajeOscuro
-        );
-        idx++;
-      }
+      idx++;
     }
 
     ctx.restore();
@@ -653,12 +635,12 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       ctx.fillStyle = i === 0 ? colorClaro : '#16a34a';
       ctx.fill();
       ctx.strokeStyle = colorOscuro;
-      ctx.lineWidth = 0.6;
+      ctx.lineWidth = 0.8;
       ctx.stroke();
     }
 
     ctx.beginPath();
-    ctx.arc(0, 0, radio * 0.42, 0, Math.PI * 2);
+    ctx.arc(0, 0, radio * 0.44, 0, Math.PI * 2);
     ctx.fillStyle = '#4ade80';
     ctx.fill();
 

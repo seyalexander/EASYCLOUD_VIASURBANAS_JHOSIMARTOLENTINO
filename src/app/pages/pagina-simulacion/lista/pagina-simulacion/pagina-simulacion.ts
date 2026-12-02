@@ -169,48 +169,46 @@ export class PaginaSimulacion implements OnDestroy {
     const ry = base.semiejeYMetros;
     const anchoDosCarriles = base.anchoCalzadaMetros;
     const separacionSentidos = Math.max(4.5, base.anchoCarrilMetros * 1.4);
-    const xSubidaCentral = separacionSentidos / 2 + anchoDosCarriles / 2;
-    const xBajadaCentral = -(separacionSentidos / 2 + anchoDosCarriles / 2);
     const yInferior = -(separacionSentidos / 2 + anchoDosCarriles / 2);
     const ySuperior = separacionSentidos / 2 + anchoDosCarriles / 2;
 
-    // 4 esquinas/empalmes indicados en el plano (Norte, Este, Sur, Oeste)
-    const angNorte = Math.PI * 0.42;
+    // Posiciones alineadas con las rayitas verdes pequeñas indicadas en el óvalo
+    const angRayitaSuperior = Math.PI * 0.62;
+    const angRayitaInferior = -Math.PI * 0.38;
     const angEste = 0.08;
-    const angSur = -Math.PI * 0.58;
     const angOeste = Math.PI * 0.92;
 
-    const posNorte: Punto2D = {
-      x: rx * Math.cos(angNorte) + anchoDosCarriles * 0.35,
-      y: ry * Math.sin(angNorte) + anchoDosCarriles * 0.25
+    const posRayitaSuperior: Punto2D = {
+      x: rx * Math.cos(angRayitaSuperior) - anchoDosCarriles * 0.25,
+      y: ry * Math.sin(angRayitaSuperior) + anchoDosCarriles * 0.25
+    };
+    const posRayitaInferior: Punto2D = {
+      x: rx * Math.cos(angRayitaInferior) + anchoDosCarriles * 0.25,
+      y: ry * Math.sin(angRayitaInferior) - anchoDosCarriles * 0.25
     };
     const posEste: Punto2D = {
       x: rx * Math.cos(angEste) + anchoDosCarriles * 0.25,
       y: ySuperior + anchoDosCarriles * 0.65
-    };
-    const posSur: Punto2D = {
-      x: rx * Math.cos(angSur) - anchoDosCarriles * 0.35,
-      y: ry * Math.sin(angSur) - anchoDosCarriles * 0.25
     };
     const posOeste: Punto2D = {
       x: rx * Math.cos(angOeste) - anchoDosCarriles * 0.25,
       y: yInferior - anchoDosCarriles * 0.65
     };
 
-    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posSur.y);
-    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posNorte.y);
+    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posRayitaInferior.y);
+    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posRayitaSuperior.y);
 
     return [
       {
-        id: 'sem-esquina-norte',
+        id: 'sem-rayita-superior',
         etiqueta: 'S1 · NORTE',
         ruta: 'norte-a-ovalo',
-        posicion: posNorte,
+        posicion: posRayitaSuperior,
         progresoLineaDetencion: progNs,
         estado: estadoOvalo
       },
       {
-        id: 'sem-esquina-este',
+        id: 'sem-este',
         etiqueta: 'S2 · ESTE',
         ruta: 'este-a-ovalo',
         posicion: posEste,
@@ -218,15 +216,15 @@ export class PaginaSimulacion implements OnDestroy {
         estado: estadoOvalo
       },
       {
-        id: 'sem-esquina-sur',
+        id: 'sem-rayita-inferior',
         etiqueta: 'S3 · SUR',
         ruta: 'sur-a-ovalo',
-        posicion: posSur,
+        posicion: posRayitaInferior,
         progresoLineaDetencion: progSn,
         estado: estadoVertical
       },
       {
-        id: 'sem-esquina-oeste',
+        id: 'sem-oeste',
         etiqueta: 'S4 · OESTE',
         ruta: 'oeste-a-ovalo',
         posicion: posOeste,

@@ -543,11 +543,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       ctx.fill();
     }
 
-    ctx.font = '700 9px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(sem.etiqueta, 0, -18);
-
     ctx.restore();
   }
 

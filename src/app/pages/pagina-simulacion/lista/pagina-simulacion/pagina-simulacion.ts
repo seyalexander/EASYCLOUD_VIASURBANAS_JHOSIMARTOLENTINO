@@ -169,63 +169,64 @@ export class PaginaSimulacion implements OnDestroy {
     const ry = base.semiejeYMetros;
     const anchoDosCarriles = base.anchoCalzadaMetros;
     const separacionSentidos = Math.max(4.5, base.anchoCarrilMetros * 1.4);
+    const xSubidaCentral = separacionSentidos / 2 + anchoDosCarriles / 2;
+    const xBajadaCentral = -(separacionSentidos / 2 + anchoDosCarriles / 2);
+    const xRamalIzquierdo = xBajadaCentral - anchoDosCarriles;
+    const xRamalDerecho = xSubidaCentral + anchoDosCarriles;
     const yInferior = -(separacionSentidos / 2 + anchoDosCarriles / 2);
     const ySuperior = separacionSentidos / 2 + anchoDosCarriles / 2;
 
-    // Posiciones alineadas con las rayitas verdes pequeñas indicadas en el óvalo
-    const angRayitaSuperior = Math.PI * 0.62;
-    const angRayitaInferior = -Math.PI * 0.38;
-    const angEste = 0.08;
-    const angOeste = Math.PI * 0.92;
+    const margenAntesOvalo = Math.max(3.5, anchoDosCarriles * 0.65);
 
-    const posRayitaSuperior: Punto2D = {
-      x: rx * Math.cos(angRayitaSuperior) - anchoDosCarriles * 0.25,
-      y: ry * Math.sin(angRayitaSuperior) + anchoDosCarriles * 0.25
-    };
-    const posRayitaInferior: Punto2D = {
-      x: rx * Math.cos(angRayitaInferior) + anchoDosCarriles * 0.25,
-      y: ry * Math.sin(angRayitaInferior) - anchoDosCarriles * 0.25
+    // Justo antes de entrar al óvalo en cada lado, sin interferir con el anillo interior
+    const posNorte: Punto2D = {
+      x: xRamalIzquierdo - anchoDosCarriles * 0.55,
+      y: ry + margenAntesOvalo
     };
     const posEste: Punto2D = {
-      x: rx * Math.cos(angEste) + anchoDosCarriles * 0.25,
-      y: ySuperior + anchoDosCarriles * 0.65
+      x: rx + margenAntesOvalo,
+      y: ySuperior + anchoDosCarriles * 0.55
+    };
+    const posSur: Punto2D = {
+      x: xRamalDerecho + anchoDosCarriles * 0.55,
+      y: -(ry + margenAntesOvalo)
     };
     const posOeste: Punto2D = {
-      x: rx * Math.cos(angOeste) - anchoDosCarriles * 0.25,
-      y: yInferior - anchoDosCarriles * 0.65
+      x: -(rx + margenAntesOvalo),
+      y: yInferior - anchoDosCarriles * 0.55
     };
 
-    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posRayitaInferior.y);
-    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posRayitaSuperior.y);
+    const progSn = this.calcularProgresoEnY(base, 'sur-a-norte', posSur.y);
+    const progNs = this.calcularProgresoEnY(base, 'norte-a-sur', posNorte.y);
 
     return [
       {
-        id: 'sem-rayita-superior',
-        etiqueta: 'S1 · NORTE',
+        id: 'sem-esquina-norte',
+        etiqueta: '',
         ruta: 'norte-a-ovalo',
-        posicion: posRayitaSuperior,
+        posicion: posNorte,
         progresoLineaDetencion: progNs,
         estado: estadoOvalo
       },
       {
-        id: 'sem-este',
-        etiqueta: 'S2 · ESTE',
+        id: 'sem-esquina-este',
+        etiqueta: '',
         ruta: 'este-a-ovalo',
         posicion: posEste,
         progresoLineaDetencion: 0.32,
         estado: estadoOvalo
       },
       {
-        id: 'sem-rayita-inferior',
-        etiqueta: 'S3 · SUR',
+        id: 'sem-esquina-sur',
+        etiqueta: '',
         ruta: 'sur-a-ovalo',
-        posicion: posRayitaInferior,
+        posicion: posSur,
         progresoLineaDetencion: progSn,
         estado: estadoVertical
       },
       {
-        id: 'sem-oeste',
-        etiqueta: 'S4 · OESTE',
+        id: 'sem-esquina-oeste',
+        etiqueta: '',
         ruta: 'oeste-a-ovalo',
         posicion: posOeste,
         progresoLineaDetencion: 0.32,
@@ -608,38 +609,7 @@ export class PaginaSimulacion implements OnDestroy {
   }
 
   private aplicaSemaforoARuta(semRuta: RutaOvalo, actorRuta: RutaOvalo): boolean {
-    if (semRuta === actorRuta) {
-      return true;
-    }
-    if (semRuta === 'norte-a-ovalo') {
-      return (
-        actorRuta === 'norte-a-ovalo' ||
-        actorRuta === 'norte-a-sur' ||
-        actorRuta === 'ovalo-perimetral'
-      );
-    }
-    if (semRuta === 'sur-a-ovalo') {
-      return (
-        actorRuta === 'sur-a-ovalo' ||
-        actorRuta === 'sur-a-norte' ||
-        actorRuta === 'ovalo-perimetral'
-      );
-    }
-    if (semRuta === 'este-a-ovalo') {
-      return (
-        actorRuta === 'este-a-ovalo' ||
-        actorRuta === 'este-a-oeste' ||
-        actorRuta === 'ovalo-perimetral'
-      );
-    }
-    if (semRuta === 'oeste-a-ovalo') {
-      return (
-        actorRuta === 'oeste-a-ovalo' ||
-        actorRuta === 'oeste-a-este' ||
-        actorRuta === 'ovalo-perimetral'
-      );
-    }
-    return false;
+    return semRuta === actorRuta;
   }
 
   private avanzarActoresContinuo(

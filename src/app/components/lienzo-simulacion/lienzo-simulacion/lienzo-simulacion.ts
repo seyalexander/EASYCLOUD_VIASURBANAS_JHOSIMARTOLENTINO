@@ -1319,6 +1319,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     '¡Óvalo, óvalo, vaya avanzando!',
     '¡Con sencillo nomás, jóvenes!',
     '¡Baja en la esquina, señor!',
+    '¡Denle asiento al ing. Jhosimar!',
     '¡UNT, Larco y centro, suba rápido!'
   ];
 

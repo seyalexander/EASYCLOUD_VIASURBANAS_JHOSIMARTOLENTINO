@@ -1295,11 +1295,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   }
 
   private debeMostrarNubeMicro(post: PosturaVehiculo): boolean {
-    const ciclo = (post.progreso * 3.5) % 1;
-    return ciclo < 0.48;
+    const ciclo = (post.progreso * 1.5) % 1;
+    return ciclo < 0.78;
   }
-
-  
 
   private readonly frasesMicro: readonly string[] = [
     '¡UPAO UPAO, SUBA SUBA!',
@@ -1313,13 +1311,12 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   ];
 
   private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {
-    // Cambia cada ~35% del recorrido para que se lea tranquilo sin saltar a cada cuadro
-    const bloqueRecorrido = Math.floor(post.progreso * 2.8);
-    const hashId = veh.id
+    // Recorre las 8 frases de forma progresiva y lenta a lo largo del trayecto
+    const pasoLento = Math.floor(post.progreso * this.frasesMicro.length * 0.6);
+    const offsetVehiculo = veh.id
       .split('')
       .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const semilla = bloqueRecorrido + hashId;
-    return Math.abs(semilla) % this.frasesMicro.length;
+    return Math.abs(pasoLento + offsetVehiculo) % this.frasesMicro.length;
   }
 
   private dibujarNubeMicroSiAplica(

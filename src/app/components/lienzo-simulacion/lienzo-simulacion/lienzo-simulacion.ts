@@ -213,10 +213,10 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorLineaBorde
     );
 
-    // Pasos cebra curvos y zonas rojas en los bordes de acceso
+    // Pasos cebra curvos solo en accesos/salidas del óvalo (ramales laterales y vías horizontales)
     this.dibujarCebrasYZonasRojas(
       ctx,
-      [...viasVerticales, ...ramalesLaterales],
+      ramalesLaterales,
       viasHorizontales,
       medidasOvalo,
       aPantalla,
@@ -479,7 +479,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
   private dibujarCebrasYZonasRojas(
     ctx: CanvasRenderingContext2D,
-    franjasVerticales: Punto2D[][],
+    franjasEntradaSalidaVerticales: Punto2D[][],
     franjasHorizontales: Punto2D[][],
     medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
     aPantalla: (pt: Punto2D) => Punto2D,
@@ -494,7 +494,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const grosorBandaPx = Math.max(2, 0.34 * escalaPxPorMetro);
     const pasoBanda = 0.92;
 
-    for (const franja of franjasVerticales) {
+    // 1. Pasos cebra curvos únicamente en ramales de entrada/salida al óvalo (no en vías centrales directas)
+    for (const franja of franjasEntradaSalidaVerticales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);
       const minX = Math.min(...xs) + 0.35;
@@ -517,6 +518,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       }
     }
 
+    // 2. Pasos cebra curvos en vías horizontales + zonas rojas en los bordes laterales
     for (const franja of franjasHorizontales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);

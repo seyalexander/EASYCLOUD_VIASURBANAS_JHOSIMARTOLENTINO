@@ -2,9 +2,12 @@ import {
   AfterViewInit,
   Component,
   ElementRef,
+  NgZone,
   OnChanges,
+  OnDestroy,
   SimpleChanges,
   ViewChild,
+  inject,
   input
 } from '@angular/core';
 import { Punto2D, ResultadoGeometriaCurva } from '../../../core/modelos/modelo-curva';
@@ -30,7 +33,7 @@ interface CasaContinua {
   templateUrl: './lienzo-simulacion.html',
   styleUrl: './lienzo-simulacion.css'
 })
-export class LienzoSimulacion implements AfterViewInit, OnChanges {
+export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('canvasSimulacion')
   private canvasRef?: ElementRef<HTMLCanvasElement>;
 
@@ -43,10 +46,91 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
   private vistaLista = false;
 
+  // ---------- Tren elevado (solo visual, independiente de la simulación vehicular) ----------
+  private readonly zona = inject(NgZone);
+  private rafTren = 0;
+  private destruido = false;
+  private ultimoCuadroMs = 0;
+  private ultimoDibujoMs = 0;
+  private limitesMundoX: { min: number; max: number } | null = null;
+
+  private readonly largoCocheTrenM = 18;
+  private readonly huecoCocheTrenM = 0.7;
+  private readonly cantidadCochesTren = 4;
+  private readonly largoTotalTrenM = 4 * 18 + 3 * 0.7;
+
+  private readonly tren = {
+    activo: false,
+    /** Posición X (m) de la nariz del tren */
+    xNarizM: 0,
+    sentido: 1 as 1 | -1,
+    velocidadMps: 20,
+    proximaSalidaMs: 0
+  };
+
   public ngAfterViewInit(): void {
     this.vistaLista = true;
     this.dibujarEscena();
+    this.iniciarBucleTren();
   }
+
+  public ngOnDestroy(): void {
+    this.destruido = true;
+    if (this.rafTren) {
+      cancelAnimationFrame(this.rafTren);
+    }
+  }
+
+  private iniciarBucleTren(): void {
+    if (typeof requestAnimationFrame === 'undefined') {
+      return;
+    }
+    const ahora = performance.now();
+    this.ultimoCuadroMs = ahora;
+    // Primer tren a los pocos segundos; los siguientes a intervalos aleatorios
+    this.tren.proximaSalidaMs = ahora + 3500;
+    this.zona.runOutsideAngular(() => {
+      this.rafTren = requestAnimationFrame(this.cuadroTren);
+    });
+  }
+
+  private readonly cuadroTren = (ahora: number): void => {
+    if (this.destruido) {
+      return;
+    }
+
+    const dt = Math.min(0.1, Math.max(0, (ahora - this.ultimoCuadroMs) / 1000));
+    this.ultimoCuadroMs = ahora;
+
+    const t = this.tren;
+    const lim = this.limitesMundoX;
+
+    if (lim) {
+      if (!t.activo) {
+        if (ahora >= t.proximaSalidaMs) {
+          t.activo = true;
+          t.sentido = Math.random() < 0.5 ? 1 : -1;
+          t.xNarizM = t.sentido === 1 ? lim.min - 1 : lim.max + 1;
+        }
+      } else {
+        t.xNarizM += t.sentido * t.velocidadMps * dt;
+        const colaM = t.xNarizM - t.sentido * this.largoTotalTrenM;
+        const yaSalio = t.sentido === 1 ? colaM > lim.max + 1 : colaM < lim.min - 1;
+        if (yaSalio) {
+          t.activo = false;
+          t.proximaSalidaMs = ahora + 14000 + Math.random() * 12000;
+          this.dibujarEscena();
+        }
+      }
+    }
+
+    // Se redibuja solo mientras el tren está en pantalla (y sin duplicar el cuadro de la simulación)
+    if (t.activo && ahora - this.ultimoDibujoMs > 12) {
+      this.dibujarEscena();
+    }
+
+    this.rafTren = requestAnimationFrame(this.cuadroTren);
+  };
 
   public ngOnChanges(_changes: SimpleChanges): void {
     if (this.vistaLista) {
@@ -86,6 +170,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     if (!ctx) {
       return;
     }
+
+    this.ultimoDibujoMs = performance.now();
 
     const anchoCanvas = canvas.width;
     const altoCanvas = canvas.height;
@@ -129,6 +215,12 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       y: transformacion.offsetY - pt.y * transformacion.escalaPxPorMetro
     });
 
+    // Rango visible del mundo en X (el tren entra y sale por los bordes del lienzo)
+    this.limitesMundoX = {
+      min: (0 - transformacion.offsetX) / transformacion.escalaPxPorMetro,
+      max: (anchoCanvas - transformacion.offsetX) / transformacion.escalaPxPorMetro
+    };
+
     const viasVerticales = geom.franjasViales.slice(0, 2);
     const viasHorizontales = geom.franjasViales.slice(2, 4);
     const ramalesLaterales = geom.franjasViales.slice(4, -1);
@@ -168,6 +260,15 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       this.dibujarCarrilesEnFranjaHorizontal(ctx, viaX, aPantalla, colorLineaCarril);
     }
     ctx.restore();
+
+    // 1b. Canal de agua entre las dos vías horizontales (pasa por debajo del óvalo)
+    this.dibujarCanalEntreViasHorizontales(
+      ctx,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
 
     // 2. Limpiar interior del óvalo y dibujar zona de piletas con pastito y senderos peatonales
     if (franjaAnillo && viasHorizontales.length >= 2) {
@@ -373,10 +474,582 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
+    // 6b. Viaducto del tren (6 m sobre el óvalo) y tren que pasa de vez en cuando
+    if (this.limitesMundoX) {
+      ctx.save();
+      this.dibujarViaductoYTren(
+        ctx,
+        medidasOvalo,
+        viasVerticales,
+        aPantalla,
+        transformacion.escalaPxPorMetro,
+        this.limitesMundoX
+      );
+      ctx.restore();
+    }
+
     // 7. Semáforos
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
+  }
+
+  /**
+   * Canal de agua celeste entre las dos vías horizontales: muros de concreto, agua con corriente
+   * animada y zona de transición en ladrillo rojo achurado junto al óvalo (el canal pasa por debajo).
+   */
+  private dibujarCanalEntreViasHorizontales(
+    ctx: CanvasRenderingContext2D,
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    const franjas = viasHorizontales
+      .filter((f) => f.length >= 4)
+      .map((f) => {
+        const xs = f.map((p) => p.x);
+        const ys = f.map((p) => p.y);
+        return {
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minY: Math.min(...ys),
+          maxY: Math.max(...ys)
+        };
+      })
+      .sort((a, b) => a.minY + a.maxY - (b.minY + b.maxY));
+    if (franjas.length < 2) return;
+
+    const yIni = franjas[0].maxY;
+    const yFin = franjas[1].minY;
+    const altoCanal = yFin - yIni;
+    if (altoCanal < 0.8) return;
+
+    const xMin = Math.min(franjas[0].minX, franjas[1].minX);
+    const xMax = Math.max(franjas[0].maxX, franjas[1].maxX);
+    const e = escalaPxPorMetro;
+    const ahora = performance.now();
+
+    const rectPx = (xa: number, xb: number, ya: number, yb: number) => {
+      const p1 = aPantalla({ x: xa, y: yb });
+      const p2 = aPantalla({ x: xb, y: ya });
+      return { x: p1.x, y: p1.y, w: p2.x - p1.x, h: p2.y - p1.y };
+    };
+
+    // El anillo (asfalto) se dibuja después y tapa el canal: así "pasa por debajo" del óvalo
+    const xCorte = medidas ? medidas.rxExt - 0.5 : 0;
+    const tramos: [number, number][] = medidas
+      ? [
+          [xMin, -xCorte],
+          [xCorte, xMax]
+        ]
+      : [[xMin, xMax]];
+
+    const muroM = Math.min(0.4, altoCanal * 0.1);
+
+    for (const [xa, xb] of tramos) {
+      if (xb - xa <= 0.5) continue;
+
+      const total = rectPx(xa, xb, yIni, yFin);
+      const agua = rectPx(xa, xb, yIni + muroM, yFin - muroM);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(total.x, total.y, total.w, total.h);
+      ctx.clip();
+
+      // 1. Muros de concreto del canal
+      ctx.fillStyle = this.obtenerPatronTextura(ctx, 'concreto', '#8d99a8');
+      ctx.fillRect(total.x, total.y, total.w, total.h);
+
+      // 2. Agua celeste con degradado (más profunda hacia los muros)
+      const gAgua = ctx.createLinearGradient(0, agua.y, 0, agua.y + agua.h);
+      gAgua.addColorStop(0, '#0284c7');
+      gAgua.addColorStop(0.28, '#38bdf8');
+      gAgua.addColorStop(0.5, '#7dd3fc');
+      gAgua.addColorStop(0.72, '#38bdf8');
+      gAgua.addColorStop(1, '#0284c7');
+      ctx.fillStyle = gAgua;
+      ctx.fillRect(agua.x, agua.y, agua.w, agua.h);
+
+      // 3. Sombra del muro sobre el agua
+      const sombraPx = Math.min(0.35 * e, agua.h * 0.2);
+      const gSupe = ctx.createLinearGradient(0, agua.y, 0, agua.y + sombraPx);
+      gSupe.addColorStop(0, 'rgba(3, 37, 65, 0.55)');
+      gSupe.addColorStop(1, 'rgba(3, 37, 65, 0)');
+      ctx.fillStyle = gSupe;
+      ctx.fillRect(agua.x, agua.y, agua.w, sombraPx);
+      const gInfe = ctx.createLinearGradient(0, agua.y + agua.h, 0, agua.y + agua.h - sombraPx);
+      gInfe.addColorStop(0, 'rgba(3, 37, 65, 0.55)');
+      gInfe.addColorStop(1, 'rgba(3, 37, 65, 0)');
+      ctx.fillStyle = gInfe;
+      ctx.fillRect(agua.x, agua.y + agua.h - sombraPx, agua.w, sombraPx);
+
+      // 4. Corriente: trazos claros que avanzan con el tiempo (hacia el este)
+      const periodoM = 3.6;
+      const filas = 4;
+      const desplazamiento = (((ahora / 1000) * 1.3) % periodoM + periodoM) % periodoM;
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+      ctx.lineWidth = Math.max(1, 0.07 * e);
+      ctx.lineCap = 'round';
+      for (let j = 0; j < filas; j++) {
+        const yM = yIni + muroM + ((j + 0.5) / filas) * (altoCanal - 2 * muroM);
+        const fase = (j * 1.37) % periodoM;
+        const largoM = 1.1 + (j % 2) * 0.5;
+        for (let x = xa - periodoM + ((desplazamiento + fase) % periodoM); x < xb; x += periodoM) {
+          const p1 = aPantalla({ x, y: yM });
+          const p2 = aPantalla({ x: x + largoM, y: yM });
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+      }
+
+      // 5. Borde claro donde el muro toca el agua
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.9)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(agua.x, agua.y);
+      ctx.lineTo(agua.x + agua.w, agua.y);
+      ctx.moveTo(agua.x, agua.y + agua.h);
+      ctx.lineTo(agua.x + agua.w, agua.y + agua.h);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // 6. Zona de transición en ladrillo rojo achurado junto al óvalo (a cada lado)
+    if (!medidas) return;
+    for (const signo of [-1, 1] as const) {
+      const x0 = signo * (medidas.rxExt + 1.95);
+      const x1 = signo * (medidas.rxExt + 1.95 + 3.4);
+      if (Math.abs(x1) > xMax + 0.5) continue;
+
+      const rec = altoCanal * 0.16;
+      const poligono: Punto2D[] = [
+        { x: x0, y: yIni },
+        { x: x1, y: yIni + rec },
+        { x: x1, y: yFin - rec },
+        { x: x0, y: yFin }
+      ];
+      const pts = poligono.map((pt) => aPantalla(pt));
+      const bx0 = Math.min(...pts.map((q) => q.x));
+      const bx1 = Math.max(...pts.map((q) => q.x));
+      const by0 = Math.min(...pts.map((q) => q.y));
+      const by1 = Math.max(...pts.map((q) => q.y));
+      const h = by1 - by0;
+
+      const trazarPoligono = (): void => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.closePath();
+      };
+
+      ctx.save();
+      trazarPoligono();
+      ctx.clip();
+      ctx.fillStyle = '#9b3a30';
+      ctx.fillRect(bx0, by0, bx1 - bx0, h);
+
+      const paso = Math.max(4, 0.55 * e);
+
+      // Achurado principal (oscuro) y cruzado (claro) para dar aspecto de ladrillo/adoquín
+      ctx.lineWidth = Math.max(1, 0.09 * e);
+      ctx.strokeStyle = 'rgba(69, 17, 13, 0.85)';
+      ctx.beginPath();
+      for (let d = -h; d < bx1 - bx0; d += paso) {
+        ctx.moveTo(bx0 + d, by1);
+        ctx.lineTo(bx0 + d + h, by0);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(252, 165, 165, 0.25)';
+      ctx.lineWidth = Math.max(0.8, 0.05 * e);
+      ctx.beginPath();
+      for (let d = 0; d < bx1 - bx0 + h; d += paso * 1.6) {
+        ctx.moveTo(bx0 + d, by0);
+        ctx.lineTo(bx0 + d - h, by1);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      trazarPoligono();
+      ctx.strokeStyle = 'rgba(254, 202, 202, 0.85)';
+      ctx.lineWidth = Math.max(1, 0.08 * e);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Viaducto ferroviario de una sola vía (≈6 m sobre el óvalo) con su sombra proyectada,
+   * pilas con cabezal, balasto, durmientes y rieles; y el tren cuando está en pantalla.
+   */
+  private dibujarViaductoYTren(
+    ctx: CanvasRenderingContext2D,
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    viasVerticales: Punto2D[][],
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number,
+    limites: { min: number; max: number }
+  ): void {
+    const e = escalaPxPorMetro;
+    const yc = aPantalla({ x: 0, y: 0 }).y;
+    const px = (xM: number): number => aPantalla({ x: xM, y: 0 }).x;
+
+    const mitadCubierta = 1.7;
+    const yTop = yc - mitadCubierta * e;
+    const altoCubierta = 2 * mitadCubierta * e;
+    const x0 = -4;
+    const anchoTotal = ctx.canvas.width + 8;
+
+    // ---------- 1. Pilas (cabezales visibles a los costados de la cubierta) ----------
+    const xPilas: number[] = [];
+    if (medidas) {
+      const xBandaCentral = Math.max(
+        0,
+        ...viasVerticales.flatMap((v) => v.map((q) => Math.abs(q.x)))
+      );
+      // Fuera del anillo: lejos de la zona roja del canal
+      for (let k = 0; ; k++) {
+        const x = medidas.rxExt + 9 + k * 16;
+        if (x > limites.max + 2) break;
+        xPilas.push(x, -x);
+      }
+      // Dentro del óvalo: entre las vías centrales y el anillo (no sobre la calzada)
+      const xInterior = xBandaCentral + (medidas.rxInt - xBandaCentral) * 0.55;
+      if (xInterior > xBandaCentral + 0.5 && xInterior < medidas.rxInt - 1) {
+        xPilas.push(xInterior, -xInterior);
+      }
+    }
+
+    const patronConcreto = this.obtenerPatronTextura(ctx, 'concreto', '#8d99a8');
+    for (const xp of xPilas) {
+      const cx = px(xp);
+      const w = 1.5 * e;
+      const h = 4.6 * e;
+      if (cx + w < 0 || cx - w > ctx.canvas.width) continue;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      ctx.shadowBlur = 0.6 * e;
+      ctx.shadowOffsetX = 0.3 * e;
+      ctx.shadowOffsetY = 0.5 * e;
+      ctx.fillStyle = '#7c8798';
+      ctx.fillRect(cx - w / 2, yc - h / 2, w, h);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = patronConcreto;
+      ctx.fillRect(cx - w / 2, yc - h / 2, w, h);
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - w / 2, yc - h / 2, w, h);
+    }
+
+    // ---------- 2. Cubierta con sombra proyectada sobre lo que hay debajo ----------
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = 0.8 * e;
+    ctx.shadowOffsetX = 0.4 * e;
+    ctx.shadowOffsetY = 0.95 * e;
+    ctx.fillStyle = '#8f9bab';
+    ctx.fillRect(x0, yTop, anchoTotal, altoCubierta);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = patronConcreto;
+    ctx.fillRect(x0, yTop, anchoTotal, altoCubierta);
+    ctx.restore();
+
+    // Parapetos laterales
+    const parapetoPx = 0.34 * e;
+    for (const yP of [yTop, yTop + altoCubierta - parapetoPx]) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(x0, yP, anchoTotal, parapetoPx);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.fillRect(x0, yP === yTop ? yP + parapetoPx - 1 : yP, anchoTotal, 1);
+    }
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0, yTop, anchoTotal, altoCubierta);
+
+    // ---------- 3. Lecho de balasto ----------
+    const yBalasto = yc - 1.36 * e;
+    const altoBalasto = 2.72 * e;
+    ctx.fillStyle = this.obtenerPatronTextura(ctx, 'balasto', '#5b626d');
+    ctx.fillRect(x0, yBalasto, anchoTotal, altoBalasto);
+    const gBorde = ctx.createLinearGradient(0, yBalasto, 0, yBalasto + altoBalasto);
+    gBorde.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
+    gBorde.addColorStop(0.12, 'rgba(0, 0, 0, 0)');
+    gBorde.addColorStop(0.88, 'rgba(0, 0, 0, 0)');
+    gBorde.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+    ctx.fillStyle = gBorde;
+    ctx.fillRect(x0, yBalasto, anchoTotal, altoBalasto);
+
+    // ---------- 4. Durmientes ----------
+    const pasoDurmienteM = 0.62;
+    const k0 = Math.floor((limites.min - 1) / pasoDurmienteM);
+    ctx.fillStyle = 'rgba(46, 38, 33, 0.85)';
+    for (let k = k0; k * pasoDurmienteM <= limites.max + 1; k++) {
+      const p = px(k * pasoDurmienteM);
+      ctx.fillRect(p - 0.12 * e, yc - 1.15 * e, 0.24 * e, 2.3 * e);
+    }
+
+    // ---------- 5. Rieles (trocha estándar 1.435 m) ----------
+    for (const yR of [-0.7175, 0.7175]) {
+      const yy = yc + yR * e;
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(8, 12, 24, 0.8)';
+      ctx.lineWidth = Math.max(2.2, 0.24 * e);
+      ctx.beginPath();
+      ctx.moveTo(x0, yy);
+      ctx.lineTo(x0 + anchoTotal, yy);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = Math.max(1, 0.11 * e);
+      ctx.beginPath();
+      ctx.moveTo(x0, yy);
+      ctx.lineTo(x0 + anchoTotal, yy);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x0, yy - 0.5);
+      ctx.lineTo(x0 + anchoTotal, yy - 0.5);
+      ctx.stroke();
+    }
+
+    // ---------- 6. Juntas de dilatación y luminarias sobre el parapeto ----------
+    const separacionJuntaM = 24;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1.2;
+    for (
+      let m = Math.ceil(limites.min / separacionJuntaM) * separacionJuntaM;
+      m < limites.max;
+      m += separacionJuntaM
+    ) {
+      const p = px(m);
+      ctx.beginPath();
+      ctx.moveTo(p, yTop);
+      ctx.lineTo(p, yTop + altoCubierta);
+      ctx.stroke();
+
+      const pl = px(m + separacionJuntaM / 2);
+      const yl = yTop + parapetoPx / 2;
+      const glow = ctx.createRadialGradient(pl, yl, 0, pl, yl, 1.6 * e);
+      glow.addColorStop(0, 'rgba(254, 240, 138, 0.38)');
+      glow.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(pl, yl, 1.6 * e, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(pl, yl, Math.max(1.2, 0.13 * e), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ---------- 7. Tren ----------
+    this.dibujarTrenElevado(ctx, yc, e, px);
+  }
+
+  /** Composición de 4 coches vista en planta: techo, equipos, cabinas con luces y sombra proyectada. */
+  private dibujarTrenElevado(
+    ctx: CanvasRenderingContext2D,
+    yc: number,
+    e: number,
+    px: (xM: number) => number
+  ): void {
+    const t = this.tren;
+    if (!t.activo) return;
+
+    const s = t.sentido;
+    const largoCoche = this.largoCocheTrenM;
+    const hueco = this.huecoCocheTrenM;
+    const n = this.cantidadCochesTren;
+    const anchoCanvas = ctx.canvas.width;
+    const Lp = largoCoche * e;
+    const Wp = 2.9 * e;
+
+    // Fuelles entre coches
+    for (let i = 0; i < n - 1; i++) {
+      const xa = px(t.xNarizM - s * (i * (largoCoche + hueco) + largoCoche));
+      const xb = px(t.xNarizM - s * ((i + 1) * (largoCoche + hueco)));
+      const izq = Math.min(xa, xb);
+      const ancho = Math.abs(xb - xa);
+      if (izq + ancho < 0 || izq > anchoCanvas) continue;
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(izq, yc - 1.0 * e, ancho, 2.0 * e);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (let f = 1; f < 4; f++) {
+        const fx = izq + (ancho * f) / 4;
+        ctx.moveTo(fx, yc - 1.0 * e);
+        ctx.lineTo(fx, yc + 1.0 * e);
+      }
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < n; i++) {
+      const d0 = i * (largoCoche + hueco);
+      const xa = px(t.xNarizM - s * d0);
+      const xb = px(t.xNarizM - s * (d0 + largoCoche));
+      const cx = (xa + xb) / 2;
+      if (Math.max(xa, xb) < -4 || Math.min(xa, xb) > anchoCanvas + 4) continue;
+
+      const esCabinaFrente = i === 0;
+      const esCabinaCola = i === n - 1;
+      const rF = (esCabinaFrente ? 0.95 : 0.28) * e;
+      const rC = (esCabinaCola ? 0.95 : 0.28) * e;
+      // En coordenadas locales +x es el sentido de marcha
+      const radios = [rC, rF, rF, rC];
+
+      ctx.save();
+      ctx.translate(cx, yc);
+      ctx.scale(s, 1);
+
+      // Carrocería con sombra proyectada sobre la cubierta
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 0.7 * e;
+      ctx.shadowOffsetX = 0.35 * e;
+      ctx.shadowOffsetY = 0.8 * e;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
+      ctx.fill();
+      ctx.restore();
+
+      // Techo con degradado transversal
+      const gTecho = ctx.createLinearGradient(0, -Wp / 2, 0, Wp / 2);
+      gTecho.addColorStop(0, '#b6c2d1');
+      gTecho.addColorStop(0.35, '#f8fafc');
+      gTecho.addColorStop(0.5, '#ffffff');
+      gTecho.addColorStop(0.65, '#f8fafc');
+      gTecho.addColorStop(1, '#b6c2d1');
+      ctx.fillStyle = gTecho;
+      ctx.beginPath();
+      ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Franjas laterales institucionales (azul + amarillo)
+      const xIni = -Lp / 2 + (esCabinaCola ? 1.7 : 0.3) * e;
+      const xFin = Lp / 2 - (esCabinaFrente ? 1.7 : 0.3) * e;
+      for (const sg of [-1, 1]) {
+        const yB = sg * (Wp / 2 - 0.42 * e);
+        ctx.fillStyle = '#005FAE';
+        ctx.fillRect(xIni, yB - 0.13 * e, xFin - xIni, 0.26 * e);
+        ctx.fillStyle = '#FDD839';
+        ctx.fillRect(xIni, yB - sg * 0.26 * e - 0.04 * e, xFin - xIni, 0.08 * e);
+      }
+
+      // Juntas de paneles del techo
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (let jx = xIni + 4.5 * e; jx < xFin - 1 * e; jx += 4.5 * e) {
+        ctx.moveTo(jx, -Wp / 2 + 0.7 * e);
+        ctx.lineTo(jx, Wp / 2 - 0.7 * e);
+      }
+      ctx.stroke();
+
+      // Equipos de aire acondicionado sobre el techo
+      const zona = xFin - xIni;
+      for (const f of [0.2, 0.5, 0.8]) {
+        const bx = xIni + zona * f;
+        const bw = 2.4 * e;
+        const bh = 1.2 * e;
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(bx - bw / 2, -bh / 2, bw, bh);
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx - bw / 2, -bh / 2, bw, bh);
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(bx, 0, 0.38 * e, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.6)';
+        ctx.beginPath();
+        ctx.moveTo(bx - 0.38 * e, 0);
+        ctx.lineTo(bx + 0.38 * e, 0);
+        ctx.moveTo(bx, -0.38 * e);
+        ctx.lineTo(bx, 0.38 * e);
+        ctx.stroke();
+      }
+
+      // Cabinas (parabrisas oscuro) en los extremos del tren
+      const cabinas: { sg: 1 | -1; luz: string }[] = [];
+      if (esCabinaFrente) cabinas.push({ sg: 1, luz: '#fef9c3' });
+      if (esCabinaCola) cabinas.push({ sg: -1, luz: '#ef4444' });
+      for (const cab of cabinas) {
+        const xe = cab.sg * (Lp / 2);
+        const gx0 = cab.sg === 1 ? xe - 1.5 * e : xe + 0.28 * e;
+        const gw = 1.22 * e;
+        const rad =
+          cab.sg === 1
+            ? [0.15 * e, 0.6 * e, 0.6 * e, 0.15 * e]
+            : [0.6 * e, 0.15 * e, 0.15 * e, 0.6 * e];
+        const gVidrio = ctx.createLinearGradient(0, -0.95 * e, 0, 0.95 * e);
+        gVidrio.addColorStop(0, '#0b1220');
+        gVidrio.addColorStop(0.5, '#334155');
+        gVidrio.addColorStop(1, '#0b1220');
+        ctx.fillStyle = gVidrio;
+        ctx.beginPath();
+        ctx.roundRect(gx0, -0.95 * e, gw, 1.9 * e, rad);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+
+        // Luces (faros blancos delante, luces rojas atrás)
+        for (const sy of [-1, 1]) {
+          ctx.fillStyle = cab.luz;
+          ctx.beginPath();
+          ctx.arc(xe - cab.sg * 0.3 * e, sy * 0.8 * e, Math.max(1.3, 0.16 * e), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // Haz de luz de los faros sobre la vía y brillo de las luces traseras
+    const xNariz = px(t.xNarizM);
+    const xCola = px(t.xNarizM - s * this.largoTotalTrenM);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const gFaro = ctx.createRadialGradient(xNariz + s * 3 * e, yc, 0, xNariz + s * 3 * e, yc, 9 * e);
+    gFaro.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+    gFaro.addColorStop(1, 'rgba(254, 249, 195, 0)');
+    ctx.fillStyle = gFaro;
+    ctx.beginPath();
+    ctx.arc(xNariz + s * 3 * e, yc, 9 * e, 0, Math.PI * 2);
+    ctx.fill();
+
+    const gCola = ctx.createRadialGradient(xCola, yc, 0, xCola, yc, 2.6 * e);
+    gCola.addColorStop(0, 'rgba(239, 68, 68, 0.4)');
+    gCola.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = gCola;
+    ctx.beginPath();
+    ctx.arc(xCola, yc, 2.6 * e, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private dibujarCasasContinuasJuntoAVias(
@@ -2646,7 +3319,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
    */
   private obtenerPatronTextura(
     ctx: CanvasRenderingContext2D,
-    tipo: 'asfalto' | 'concreto' | 'cesped',
+    tipo: 'asfalto' | 'concreto' | 'cesped' | 'balasto',
     colorRespaldo: string
   ): CanvasPattern | string {
     const guardado = this.patronesTextura.get(tipo);
@@ -2660,7 +3333,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     if (!c) return colorRespaldo;
 
     // Generador pseudoaleatorio determinista (la textura no cambia entre redibujados)
-    let semilla = tipo === 'asfalto' ? 1234567 : tipo === 'concreto' ? 7654321 : 2468013;
+    let semilla = { asfalto: 1234567, concreto: 7654321, cesped: 2468013, balasto: 1357911 }[tipo];
     const azar = (): number => {
       semilla = (semilla * 1664525 + 1013904223) % 4294967296;
       return semilla / 4294967296;
@@ -2669,6 +3342,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const config = {
       asfalto: { base: [14, 20, 30], amplitud: 9, mancha: 'rgba(148, 163, 184, 0.045)', manchaOscura: 'rgba(0, 0, 0, 0.20)', grano: 'rgba(148, 163, 184, 0.26)', poro: 'rgba(0, 0, 0, 0.45)', granos: 140, poros: 60 },
       concreto: { base: [141, 153, 168], amplitud: 11, mancha: 'rgba(255, 255, 255, 0.06)', manchaOscura: 'rgba(30, 41, 59, 0.08)', grano: 'rgba(226, 232, 240, 0.30)', poro: 'rgba(30, 41, 59, 0.30)', granos: 90, poros: 130 },
+      balasto: { base: [96, 101, 110], amplitud: 26, mancha: 'rgba(255, 255, 255, 0.05)', manchaOscura: 'rgba(0, 0, 0, 0.22)', grano: 'rgba(226, 232, 240, 0.38)', poro: 'rgba(0, 0, 0, 0.5)', granos: 380, poros: 260 },
       cesped: { base: [31, 90, 54], amplitud: 14, mancha: 'rgba(190, 242, 100, 0.07)', manchaOscura: 'rgba(2, 20, 10, 0.16)', grano: 'rgba(134, 239, 172, 0.30)', poro: 'rgba(2, 20, 10, 0.35)', granos: 160, poros: 90 }
     }[tipo];
 

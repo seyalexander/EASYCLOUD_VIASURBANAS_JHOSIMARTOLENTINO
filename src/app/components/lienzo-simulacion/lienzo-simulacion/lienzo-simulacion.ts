@@ -2355,4 +2355,5 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     ctx.restore();
   }
+  
 }

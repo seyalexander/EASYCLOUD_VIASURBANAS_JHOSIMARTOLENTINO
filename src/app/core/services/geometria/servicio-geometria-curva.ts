@@ -96,8 +96,8 @@ export class ServicioGeometriaCurva {
     const longitudArco3 = radio3 * angulo3Rad;
     const longitudTotalCurva = longitudArco1 + longitudArco2 + longitudArco3;
 
-    const anchoCalzadaEfectivo = Math.max(4.4, parametros.anchoCalzadaMetros);
-    const anchoCarrilEfectivo = anchoCalzadaEfectivo / 2;
+    const anchoCarrilEfectivo = Math.max(2.2, parametros.anchoCarrilMetros);
+    const anchoCalzadaEfectivo = Math.max(4.4, anchoCarrilEfectivo * 2);
     const radioCircularOvalo = Math.max(parametros.semiejeXMetros, parametros.semiejeYMetros);
 
     const parametrosEfectivos: ParametrosCurva = {
@@ -136,7 +136,7 @@ export class ServicioGeometriaCurva {
 
     return {
       esValida: true,
-      mensajeValidacion: 'Óvalo con carriles centrados y paso inferior válido.',
+      mensajeValidacion: 'Óvalo con radio interno 30 m, radio externo 39 m y carriles de 4.5 m.',
       observacionesLibro,
       angulo1Grados: this.radianesAGrados(angulo1Rad),
       angulo2Grados: this.radianesAGrados(angulo2Rad),
@@ -164,8 +164,8 @@ export class ServicioGeometriaCurva {
     ruta: RutaOvalo,
     carril: NumeroCarril
   ): ResultadoGeometriaCurva {
-    const anchoCalzadaEfectivo = Math.max(4.4, parametros.anchoCalzadaMetros);
-    const anchoCarrilEfectivo = anchoCalzadaEfectivo / 2;
+    const anchoCarrilEfectivo = Math.max(2.2, parametros.anchoCarrilMetros);
+    const anchoCalzadaEfectivo = Math.max(4.4, anchoCarrilEfectivo * 2);
     const radioCircularOvalo = Math.max(parametros.semiejeXMetros, parametros.semiejeYMetros);
     const pEfectivos: ParametrosCurva = {
       ...parametros,
@@ -221,62 +221,32 @@ export class ServicioGeometriaCurva {
     actuales: ParametrosCurva,
     vehiculo: EspecificacionVehiculo
   ): ParametrosCurva {
-    const holguraPorLado = Math.max(
-      this.separacionSeguridadLibroMetros,
-      vehiculo.holguraSeguridadMetros
-    );
-
-    const esVehiculoLargo =
-      vehiculo.largoMetros >= 9 ||
-      vehiculo.categoria === 'Articulado' ||
-      vehiculo.categoria === 'Bus' ||
-      vehiculo.categoria === 'Camión Rígido';
-
-    const factorBarridoCurva =
-      vehiculo.categoria === 'Articulado'
-        ? 0.9
-        : esVehiculoLargo
-          ? 0.45
-          : 0;
-
-    const anchoCarrilCalculado = Number(
-      Math.max(
-        4.5,
-        vehiculo.anchoMetros + holguraPorLado * 2 + factorBarridoCurva
-      ).toFixed(2)
-    );
-    const anchoCalzadaCalculada = Number((anchoCarrilCalculado * 2).toFixed(2));
+    // Mantiene por defecto: cada carril = 4.5 m (calzada = 9.0 m), radio interno = 30 m, radio externo = 39 m (eje = 34.5 m)
+    const anchoCarrilPorDefecto = 4.5;
+    const anchoCalzadaPorDefecto = 9.0;
+    const radioInternoPorDefecto = 30.0;
+    const radioExternoPorDefecto = 39.0;
+    const radioEjePorDefecto = (radioInternoPorDefecto + radioExternoPorDefecto) * 0.5; // 34.5 m
 
     const radio2Ajustado = Number(
       Math.max(15.0, vehiculo.radioMinimoGiroMetros).toFixed(1)
     );
-    const margenRadiosCompuestos = esVehiculoLargo ? 12 : 10;
     const radio1Ajustado = Number(
-      Math.max(actuales.radio1Metros, radio2Ajustado + margenRadiosCompuestos).toFixed(1)
+      Math.max(actuales.radio1Metros, radio2Ajustado + 11).toFixed(1)
     );
     const radio3Ajustado = Number(
-      Math.max(actuales.radio3Metros, radio2Ajustado + margenRadiosCompuestos).toFixed(1)
-    );
-
-    // Óvalo circular perfecto (rx = ry) con radio universal apto para maniobras de cualquier vehículo
-    const radioOvaloCircularAjustado = Number(
-      Math.max(
-        34,
-        radio2Ajustado * 1.65 +
-          vehiculo.largoMetros * 0.65 +
-          anchoCalzadaCalculada * 0.5
-      ).toFixed(1)
+      Math.max(actuales.radio3Metros, radio2Ajustado + 11).toFixed(1)
     );
 
     return {
       ...actuales,
-      anchoCarrilMetros: anchoCarrilCalculado,
-      anchoCalzadaMetros: anchoCalzadaCalculada,
+      anchoCarrilMetros: anchoCarrilPorDefecto,
+      anchoCalzadaMetros: anchoCalzadaPorDefecto,
       radio1Metros: radio1Ajustado,
       radio2Metros: radio2Ajustado,
       radio3Metros: radio3Ajustado,
-      semiejeXMetros: radioOvaloCircularAjustado,
-      semiejeYMetros: radioOvaloCircularAjustado
+      semiejeXMetros: radioEjePorDefecto,
+      semiejeYMetros: radioEjePorDefecto
     };
   }
 
@@ -838,6 +808,7 @@ export class ServicioGeometriaCurva {
       )
     );
 
+    // Radio interno = rxInt, Radio externo = rxExt (diferencia = anchoDosCarriles = 9.0 m)
     const anilloExterno: Punto2D[] = [];
     const anilloInterno: Punto2D[] = [];
     const pasos = 120;

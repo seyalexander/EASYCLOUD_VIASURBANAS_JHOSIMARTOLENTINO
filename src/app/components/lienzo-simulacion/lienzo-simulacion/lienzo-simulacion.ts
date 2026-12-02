@@ -31,7 +31,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   public readonly catalogoVehiculos = input<readonly EspecificacionVehiculo[]>([]);
   public readonly vehiculosEnEscena = input<readonly VehiculoEnEscena[]>([]);
   public readonly semaforos = input<readonly SemaforoInterseccion[]>([]);
-  
 
   private vistaLista = false;
 
@@ -82,7 +81,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const anchoCanvas = canvas.width;
     const altoCanvas = canvas.height;
 
-    // Paleta de plano técnico oscuro
     const colorFondo = '#070a0f';
     const colorAsfalto = '#0e141e';
     const colorSardinel = '#cbd5e1';
@@ -150,7 +148,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // 2. Limpiar interior del óvalo y dibujar isleta central estilo plano
+    // 2. Limpiar interior del óvalo y dibujar isleta central (radio interno 30 m)
     if (franjaAnillo && viasHorizontales.length >= 2) {
       this.limpiarInteriorOvalo(
         ctx,
@@ -171,7 +169,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 3. Vías verticales centrales (con sus líneas laterales completas) y ramales laterales
+    // 3. Vías verticales centrales y ramales laterales
     for (const viaY of viasVerticales) {
       this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
       this.dibujarBordesLateralesCompletosVertical(ctx, viaY, aPantalla, colorLineaBorde);
@@ -194,7 +192,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // Árboles en una sola franja central entre las dos vías verticales
     this.dibujarArbolesViasCentrales(
       ctx,
       viasVerticales,
@@ -204,7 +201,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorVerdeOscuro
     );
 
-    // Recuadro central de referencia en el cruce
     this.dibujarRecuadroCentro(
       ctx,
       aPantalla,
@@ -212,7 +208,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorLineaBorde
     );
 
-    // Pasos cebra curvos solo en accesos/salidas del óvalo (ramales laterales y vías horizontales)
     this.dibujarCebrasYZonasRojas(
       ctx,
       ramalesLaterales,
@@ -224,7 +219,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorBordeRojo
     );
 
-    // Flechas solo en las franjas de ingreso al óvalo (izq: recto, der: recto + derecha)
     this.dibujarFlechasIngresoOvalo(
       ctx,
       ramalesLaterales,
@@ -243,7 +237,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       'este-a-oeste'
     ]);
 
-    // 4. Vehículos en paso inferior: se ocultan al cruzar por debajo del tablero del óvalo
+    // 4. Vehículos en paso inferior
     for (const actor of actores) {
       if (!rutasPasoInferior.has(actor.ruta)) continue;
       if (
@@ -263,7 +257,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 5. Anillo del óvalo, carriles 360° y bordes continuos abiertos en las uniones con las vías
+    // 5. Anillo del óvalo (radio interno 30 m / radio externo 39 m, carriles de 4.5 m)
     if (franjaAnillo) {
       this.dibujarPoligonoRelleno(
         ctx,
@@ -291,7 +285,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 5.5 Vía peatonal perimetral alrededor del óvalo y a los costados de las vías
     this.dibujarViaPeatonalPerimetralYCostados(
       ctx,
       viasVerticales,
@@ -302,7 +295,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       transformacion.escalaPxPorMetro
     );
 
-    // 6. Vehículos que circulan por el óvalo o entran/salen por los ramales (encima del óvalo)
+    // 6. Vehículos sobre el óvalo o ramales
     if (actores.length > 0) {
       for (const actor of actores) {
         if (rutasPasoInferior.has(actor.ruta)) continue;
@@ -326,7 +319,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 7. Semáforos (sin etiqueta de texto)
+    // 7. Semáforos
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
@@ -995,7 +988,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const p1 = geom.puntosCarril1[0];
     const p2 = geom.puntosCarril2[0];
     const anchoCarril =
-      p1 && p2 ? Math.hypot(p2.x - p1.x, p2.y - p1.y) : 3.6;
+      p1 && p2 ? Math.hypot(p2.x - p1.x, p2.y - p1.y) : 4.5;
     const anchoCalzada = Math.max(4.4, anchoCarril * 2);
 
     return {
@@ -1078,7 +1071,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const anchoCarril =
       pCarril1 && pCarril2
         ? Math.hypot(pCarril2.x - pCarril1.x, pCarril2.y - pCarril1.y)
-        : 3.6;
+        : 4.5;
     const anchoCalzada = Math.max(4.4, anchoCarril * 2);
 
     const rxInt = Math.max(4, rxExt - anchoCalzada - 0.15);
@@ -1306,7 +1299,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   ];
 
   private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {
-    // Recorre las 8 frases de forma progresiva y lenta a lo largo del trayecto
     const pasoLento = Math.floor(post.progreso * this.frasesMicro.length * 0.6);
     const offsetVehiculo = veh.id
       .split('')
@@ -1344,7 +1336,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 2;
 
-    // Cápsula oscura alineada al plano técnico
     ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
     ctx.lineWidth = 1.15;
@@ -1356,7 +1347,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.shadowColor = 'transparent';
     ctx.stroke();
 
-    // Puntero sutil hacia el vehículo
     ctx.beginPath();
     ctx.moveTo(cx - 4, y0 + altoPill - 0.5);
     ctx.lineTo(cx, y0 + altoPill + 4.5);
@@ -1368,7 +1358,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // Texto en blanco nítido con acento ámbar suave
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1500,7 +1489,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.restore();
   }
 
-private dibujarViaPeatonalPerimetralYCostados(
+  private dibujarViaPeatonalPerimetralYCostados(
     ctx: CanvasRenderingContext2D,
     viasVerticales: Punto2D[][],
     ramalesLaterales: Punto2D[][],
@@ -1583,7 +1572,6 @@ private dibujarViaPeatonalPerimetralYCostados(
     const esAnguloLibre = (angSigned: number): boolean =>
       !huecosAngular.some((h) => angSigned >= h.inicio && angSigned <= h.fin);
 
-    // 1. Vereda curva del óvalo
     const pasos = 280;
     let segInt: Punto2D[] = [];
     let segMid: Punto2D[] = [];
@@ -1631,7 +1619,6 @@ private dibujarViaPeatonalPerimetralYCostados(
     }
     cerrarSegmentoVereda();
 
-    // 2. Entradas y salidas verticales (norte y sur)
     const grosorBarraPx = Math.max(2.0, 0.28 * escalaPxPorMetro);
     const radioArbolPequeno = Math.max(2.5, 0.28 * escalaPxPorMetro);
     let idxArbol = 0;
@@ -1645,25 +1632,22 @@ private dibujarViaPeatonalPerimetralYCostados(
       const minY = Math.min(...ys);
       const maxY = Math.max(...ys);
 
-      // Lado izquierdo (-X) y lado derecho (+X) de cada ramal vertical:
-    // - Si el ramal está a la izquierda (maxX <= 0), su borde interno es el derecho (+X).
-    // - Si el ramal está a la derecha (minX >= 0), su borde interno es el izquierdo (-X).
-    const lateralesX = [
-      {
-        esInteriorHaciaCentro: minX >= 0,
-        xVerdeIni: minX - holguraSardinelM - anchoFajaVerdeM,
-        xVerdeFin: minX - holguraSardinelM,
-        xVeredaIni: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM - anchoVeredaM,
-        xVeredaFin: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM
-      },
-      {
-        esInteriorHaciaCentro: maxX <= 0,
-        xVerdeIni: maxX + holguraSardinelM,
-        xVerdeFin: maxX + holguraSardinelM + anchoFajaVerdeM,
-        xVeredaIni: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM,
-        xVeredaFin: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM + anchoVeredaM
-      }
-    ];
+      const lateralesX = [
+        {
+          esInteriorHaciaCentro: minX >= 0,
+          xVerdeIni: minX - holguraSardinelM - anchoFajaVerdeM,
+          xVerdeFin: minX - holguraSardinelM,
+          xVeredaIni: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM - anchoVeredaM,
+          xVeredaFin: minX - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM
+        },
+        {
+          esInteriorHaciaCentro: maxX <= 0,
+          xVerdeIni: maxX + holguraSardinelM,
+          xVerdeFin: maxX + holguraSardinelM + anchoFajaVerdeM,
+          xVeredaIni: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM,
+          xVeredaFin: maxX + holguraSardinelM + anchoFajaVerdeM + holguraSardinelM + anchoVeredaM
+        }
+      ];
 
       for (const lat of lateralesX) {
         if (lat.esInteriorHaciaCentro) {
@@ -1688,7 +1672,6 @@ private dibujarViaPeatonalPerimetralYCostados(
           const yHasta = signoY > 0 ? maxY : Math.min(maxY, yAnclaje);
           if (yHasta - yDesde < 0.8) continue;
 
-          // Área verde pegada a la pista en la entrada/salida (borde externo)
           const yVerdeIni = signoY > 0 ? yDesde + 1.8 : yDesde + 0.8;
           const yVerdeFin = signoY > 0 ? yHasta - 0.8 : yHasta - 1.8;
           if (yVerdeFin - yVerdeIni >= 2.2) {
@@ -1720,7 +1703,6 @@ private dibujarViaPeatonalPerimetralYCostados(
             }
           }
 
-          // Vereda más afuera (después del área verde)
           this.dibujarPoligonoRelleno(
             ctx,
             [
@@ -1775,9 +1757,6 @@ private dibujarViaPeatonalPerimetralYCostados(
       }
     }
 
-    // 3. Entradas y salidas horizontales (este y oeste):
-    // Quitamos área verde y línea peatonal SOLO en los bordes INTERIORES (hacia y = 0),
-    // y mantenemos PISTA -> ÁREA VERDE -> VEREDA en los bordes EXTERIORES.
     for (const viaX of viasHorizontales) {
       if (viaX.length < 4) continue;
       const xs = viaX.map((p) => p.x);
@@ -1789,7 +1768,6 @@ private dibujarViaPeatonalPerimetralYCostados(
 
       const lateralesY = [
         {
-          // Borde inferior (-Y): es INTERIOR si la vía está por encima del centro (minY >= 0)
           esInteriorHaciaCentro: minY >= 0,
           yVerdeIni: minY - holguraSardinelM - anchoFajaVerdeM,
           yVerdeFin: minY - holguraSardinelM,
@@ -1797,7 +1775,6 @@ private dibujarViaPeatonalPerimetralYCostados(
           yVeredaFin: minY - holguraSardinelM - anchoFajaVerdeM - holguraSardinelM
         },
         {
-          // Borde superior (+Y): es INTERIOR si la vía está por debajo del centro (maxY <= 0)
           esInteriorHaciaCentro: maxY <= 0,
           yVerdeIni: maxY + holguraSardinelM,
           yVerdeFin: maxY + holguraSardinelM + anchoFajaVerdeM,
@@ -1829,7 +1806,6 @@ private dibujarViaPeatonalPerimetralYCostados(
           const xHasta = signoX > 0 ? maxX : Math.min(maxX, xAnclaje);
           if (xHasta - xDesde < 0.8) continue;
 
-          // Área verde pegada a la pista en la entrada/salida (borde externo)
           const xVerdeIni = signoX > 0 ? xDesde + 1.8 : xDesde + 0.8;
           const xVerdeFin = signoX > 0 ? xHasta - 0.8 : xHasta - 1.8;
           if (xVerdeFin - xVerdeIni >= 2.2) {
@@ -1861,7 +1837,6 @@ private dibujarViaPeatonalPerimetralYCostados(
             }
           }
 
-          // Vereda más afuera (después del área verde, en borde externo)
           this.dibujarPoligonoRelleno(
             ctx,
             [

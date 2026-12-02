@@ -41,9 +41,7 @@ interface EstadoActorInterno {
   progreso: number;
   factorVelocidad: number;
   detenidoPorSemaforo?: boolean;
-  /** false = el vehículo está fuera del mapa esperando volver a entrar por una vía de entrada. */
   activo?: boolean;
-  /** Segundos de espera antes de intentar entrar de nuevo (solo si activo === false). */
   esperaSegundos?: number;
 }
 
@@ -51,16 +49,10 @@ interface EstadoActorEvaluado {
   actor: EstadoActorInterno;
   spec: EspecificacionVehiculo;
   longitudRuta: number;
-  /** Fracción del recorrido (0..1) que corresponde al tramo de entrada, donde actúan los semáforos. */
   fraccionEntrada: number;
   postura: PosturaVehiculo;
 }
 
-/**
- * Si es true, también circulan vehículos por las vías rectas que pasan por debajo del óvalo
- * (norte-a-sur y sur-a-norte). Esos vehículos se ocultan al cruzar bajo el tablero del óvalo
- * y reaparecen al salir por el otro lado.
- */
 const PERMITIR_PASO_INFERIOR: boolean = true;
 
 const TODAS_LAS_RUTAS: RutaOvalo[] = [
@@ -79,7 +71,6 @@ const TODAS_LAS_RUTAS: RutaOvalo[] = [
   'ovalo-a-este'
 ];
 
-/** Vías de entrada al óvalo (siempre se entra por aquí y se sale por la salida correspondiente). */
 const RUTAS_INGRESO_OVALO: RutaOvalo[] = [
   'norte-a-ovalo',
   'sur-a-ovalo',
@@ -87,10 +78,6 @@ const RUTAS_INGRESO_OVALO: RutaOvalo[] = [
   'este-a-ovalo'
 ];
 
-/**
- * Rutas de ingreso directo desde los extremos exteriores de las vías.
- * En Perú: subida hacia el Norte por la derecha (+X), bajada hacia el Sur por la izquierda (-X).
- */
 const RUTAS_INGRESO_EXTREMOS: RutaOvalo[] = PERMITIR_PASO_INFERIOR
   ? [...RUTAS_INGRESO_OVALO, 'norte-a-sur', 'sur-a-norte']
   : RUTAS_INGRESO_OVALO;
@@ -113,15 +100,16 @@ export class PaginaSimulacion implements OnDestroy {
 
   public readonly idVehiculoSeleccionado = signal<IdVehiculo>('auto-compacto');
 
-  // Parámetros universales por defecto para óvalo circular perfecto apto para todo tipo de vehículo (incluyendo articulados WB-15 / WB-20)
+  // Medidas por defecto solicitadas:
+  // Radio interno = 30 m, Radio externo = 39 m (30 + 9), cada carril = 4.5 m (calzada total = 9.0 m, eje = 34.5 m)
   public readonly parametrosCurva = signal<ParametrosCurva>({
     tipoCurva: 'compuesta-3-radios',
     sentidoGiro: 'derecha',
     rutaOvalo: 'norte-a-ovalo',
     carrilSeleccionado: 1,
     anchoCarrilMetros: 4.5,
-    semiejeXMetros: 34,
-    semiejeYMetros: 34,
+    semiejeXMetros: 34.5,
+    semiejeYMetros: 34.5,
     anguloDeflexionGrados: 90,
     radio1Metros: 26,
     radio2Metros: 15,
@@ -175,12 +163,6 @@ export class PaginaSimulacion implements OnDestroy {
     this.servicioGeometria.calcularGeometria(this.parametrosCurva())
   );
 
-  /**
-   * Geometría de cada ruta y carril. Las rutas de entrada al óvalo se componen con su vía de
-   * salida en UN solo recorrido continuo (entrada → óvalo → salida), así el vehículo nunca
-   * salta de un punto a otro ni cambia de ruta a mitad de camino.
-   * Se recalcula solo cuando cambian los parámetros de la curva (no en cada cuadro).
-   */
   private readonly mapaGeometrias = computed(() => {
     const base = this.parametrosCurva();
     const carriles: NumeroCarril[] = [1, 2];
@@ -229,13 +211,9 @@ export class PaginaSimulacion implements OnDestroy {
     const duracionCiclo = 50;
     const fase = ((t % duracionCiclo) + duracionCiclo) % duracionCiclo;
 
-    // Semáforos en ANARANJADO -> Fase 1 (C = 50 s):
-    // Verde [0..22), Amarillo [22..25), Rojo [25..50) [TR1: 25..26]
     const estadoFase1Anaranjado: ColorSemaforo =
       fase < 22 ? 'verde' : fase < 25 ? 'amarillo' : 'rojo';
 
-    // Semáforos en AMARILLO -> Fase 2 (C = 50 s):
-    // Rojo [0..26), Verde [26..45), Amarillo [45..48), Rojo [48..50) [TR2: 48..50]
     const estadoFase2Amarillo: ColorSemaforo =
       fase < 26 ? 'rojo' : fase < 45 ? 'verde' : fase < 48 ? 'amarillo' : 'rojo';
 
@@ -253,22 +231,18 @@ export class PaginaSimulacion implements OnDestroy {
 
     const margenAntesOvalo = Math.max(3.5, anchoDosCarriles * 0.65);
 
-    // Anaranjado superior (acceso norte) -> Fase 1
     const posNorteAnaranjado: Punto2D = {
       x: xRamalIzquierdo - anchoDosCarriles * 0.55,
       y: ry + margenAntesOvalo
     };
-    // Anaranjado inferior (acceso sur) -> Fase 1
     const posSurAnaranjado: Punto2D = {
       x: xRamalDerecho + anchoDosCarriles * 0.55,
       y: -(ry + margenAntesOvalo)
     };
-    // Amarillo derecho (acceso este) -> Fase 2
     const posEsteAmarillo: Punto2D = {
       x: rx + margenAntesOvalo,
       y: ySuperior + anchoDosCarriles * 0.55
     };
-    // Amarillo izquierdo (acceso oeste) -> Fase 2
     const posOesteAmarillo: Punto2D = {
       x: -(rx + margenAntesOvalo),
       y: yInferior - anchoDosCarriles * 0.55
@@ -313,7 +287,6 @@ export class PaginaSimulacion implements OnDestroy {
     ];
   });
 
-  /** Solo los vehículos que están dentro del mapa (los que esperan para entrar no se dibujan). */
   public readonly vehiculosEnEscena = computed<VehiculoEnEscena[]>(() => {
     const actores = this.actoresInternos();
     const catalogo = this.listaVehiculos();
@@ -356,7 +329,6 @@ export class PaginaSimulacion implements OnDestroy {
   private marcaTiempoAnterior: number | null = null;
   private contadorInstancias = 1;
 
-  /** Fracción del recorrido compuesto que corresponde al tramo de entrada (por geometría). */
   private readonly fraccionEntradaPorGeometria = new WeakMap<ResultadoGeometriaCurva, number>();
 
   constructor() {
@@ -490,9 +462,6 @@ export class PaginaSimulacion implements OnDestroy {
     this.servicioAudio.actualizarEstado(audioActivo, this.velocidad());
   }
 
-  /**
-   * Convierte cualquier ruta elegida en su vía de entrada al óvalo (o vía recta si está habilitada).
-   */
   private normalizarRutaIngresoDirecto(ruta: RutaOvalo): RutaOvalo {
     if (RUTAS_INGRESO_EXTREMOS.includes(ruta)) {
       return ruta;
@@ -518,11 +487,6 @@ export class PaginaSimulacion implements OnDestroy {
     }
   }
 
-  /**
-   * Une la ruta de entrada con la de salida en una sola geometría continua.
-   * Los bordes se concatenan con un punto NaN como separador (el servicio de cinemática lo
-   * interpreta como corte entre tramos).
-   */
   private componerRutaCompleta(
     entrada: ResultadoGeometriaCurva,
     salida: ResultadoGeometriaCurva,
@@ -687,7 +651,6 @@ export class PaginaSimulacion implements OnDestroy {
         });
       }
 
-      // Si la entrada está ocupada, el vehículo espera fuera del mapa y entra cuando haya hueco.
       nuevos.push({
         idInstancia: `veh-${++this.contadorInstancias}`,
         idVehiculo: idVehiculoAsignado,
@@ -797,10 +760,6 @@ export class PaginaSimulacion implements OnDestroy {
     return { actor, spec, longitudRuta, fraccionEntrada, postura };
   }
 
-  /**
-   * Intenta que un vehículo (que salió del mapa por su vía de salida) vuelva a entrar por el
-   * extremo de una vía de entrada. Devuelve null si la entrada está ocupada.
-   */
   private intentarReingreso(
     actor: EstadoActorInterno,
     indice: number,
@@ -886,7 +845,6 @@ export class PaginaSimulacion implements OnDestroy {
     const longBase = Math.max(40, this.geometriaActual().longitudTotalRecorridoMetros);
     const listaSemaforos = this.semaforos();
 
-    // Solo los vehículos activos (dentro del mapa) se evalúan y participan en el tráfico.
     const evaluados: (EstadoActorEvaluado | null)[] = actores.map((actor) =>
       actor.activo === false ? null : this.evaluarActor(actor, catalogo, mapaGeom, longBase)
     );
@@ -904,7 +862,6 @@ export class PaginaSimulacion implements OnDestroy {
     return actores.map((actorOriginal, indice) => {
       const actual = evaluados[indice];
 
-      // --- Vehículo fuera del mapa: espera su turno y vuelve a entrar por una vía de entrada ---
       if (!actual) {
         const espera = (actorOriginal.esperaSegundos ?? 0) - deltaSegundos;
         if (espera > 0) {
@@ -938,7 +895,6 @@ export class PaginaSimulacion implements OnDestroy {
       const distanciaZonaFrenado = Math.max(10, spec.largoMetros + 8.5);
       const distanciaLineaDetencion = 2.4;
 
-      // Los semáforos regulan el tramo de entrada; ya dentro del óvalo no frenan al vehículo.
       const enTramoDeEntrada = actor.progreso <= fraccionEntrada;
 
       for (const sem of listaSemaforos) {

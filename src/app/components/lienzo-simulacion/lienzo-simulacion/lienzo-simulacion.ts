@@ -96,8 +96,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const colorLineaBorde = 'rgba(241, 245, 249, 0.85)';
     const colorLineaCarril = 'rgba(255, 255, 255, 0.72)';
     const colorVerdePlano = '#22c55e';
-    const colorVerdeOscuro = '#14532d';
+    const colorVerdeOscuro = '#0f3d24';
     const colorRojoCanalizacion = 'rgba(239, 68, 68, 0.58)';
+    const rellenoAsfalto = this.obtenerPatronTextura(ctx, 'asfalto', colorAsfalto);
     const colorBordeRojo = 'rgba(248, 113, 113, 0.95)';
 
     ctx.clearRect(0, 0, anchoCanvas, altoCanvas);
@@ -138,7 +139,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     const medidasOvalo = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
 
-    // 0. Casas de distintos tamaños pegadas al borde de las vías y en fila continua hasta el final
+    // 0. Casas de distintos tamaños detrás de la vereda en fila continua
     this.dibujarCasasContinuasJuntoAVias(
       ctx,
       viasVerticales,
@@ -151,7 +152,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     // 1. Vías horizontales y sus 2 carriles
     for (const viaX of viasHorizontales) {
-      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, rellenoAsfalto, null, 0);
       this.dibujarBordesFranjaHorizontalSinCorteOvalo(
         ctx,
         viaX,
@@ -198,11 +199,11 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     // 3. Vías verticales centrales (arriba <-> abajo) y ramales laterales
     for (const viaY of viasVerticales) {
-      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, rellenoAsfalto, null, 0);
       this.dibujarBordesLateralesCompletosVertical(ctx, viaY, aPantalla, colorLineaBorde);
     }
     for (const ramal of ramalesLaterales) {
-      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, null, 0);
+      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, rellenoAsfalto, null, 0);
       this.dibujarBordesFranjaVerticalSinCorteOvalo(
         ctx,
         ramal,
@@ -218,15 +219,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       this.dibujarCarrilesEnFranjaVertical(ctx, viaY, aPantalla, colorLineaCarril);
     }
     ctx.restore();
-
-    this.dibujarArbolesViasCentrales(
-      ctx,
-      viasVerticales,
-      aPantalla,
-      transformacion.escalaPxPorMetro,
-      colorVerdePlano,
-      colorVerdeOscuro
-    );
 
     this.dibujarCebrasYZonasRojas(
       ctx,
@@ -278,14 +270,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // Puente peatonal sólido de plano técnico para vías verticales (arriba <-> abajo)
-    this.dibujarPuentePeatonalViasVerticales(
-      ctx,
-      viasVerticales,
-      aPantalla,
-      transformacion.escalaPxPorMetro
-    );
-
     // 4b. Vehículos en vías horizontales de paso inferior
     for (const actor of actores) {
       if (!rutasPasoInferior.has(actor.ruta) || rutasVerticalesArribaAbajo.has(actor.ruta)) {
@@ -314,7 +298,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         ctx,
         franjaAnillo,
         aPantalla,
-        colorAsfalto,
+        rellenoAsfalto,
         colorSardinel,
         1.0
       );
@@ -335,6 +319,25 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         colorLineaBorde
       );
     }
+
+    // Paisajismo de la franja central: césped moteado continuo, senderos de cemento y árboles frondosos
+    this.dibujarArbolesViasCentrales(
+      ctx,
+      viasVerticales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro,
+      colorVerdePlano,
+      colorVerdeOscuro
+    );
+
+    // Puente peatonal sólido de plano técnico para vías verticales (arriba <-> abajo)
+    this.dibujarPuentePeatonalViasVerticales(
+      ctx,
+      viasVerticales,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
 
     this.dibujarViaPeatonalPerimetralYCostados(
       ctx,
@@ -376,12 +379,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
   }
 
-  /**
-   * Dibuja exclusivamente casas de diferentes tamaños pegadas al borde de las vías
-   * en línea continua (sin huecos entre ellas) hasta el extremo final de cada vía.
-   * No coloca casas sueltas en esquinas alejadas ni encima de calzadas u óvalo.
-   */
- private dibujarCasasContinuasJuntoAVias(
+  private dibujarCasasContinuasJuntoAVias(
     ctx: CanvasRenderingContext2D,
     viasVerticales: Punto2D[][],
     ramalesLaterales: Punto2D[][],
@@ -393,7 +391,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const casas: CasaContinua[] = [];
     const pesosTamano = [4.2, 6.4, 5.2, 7.6, 4.8];
 
-    // Retiro detrás de sardinel + faja verde + sardinel + vereda + margen
     const retiroLateralM = 0.2 + 0.95 + 0.2 + 1.65 + 0.4;
 
     const todasLasVias = [...viasVerticales, ...ramalesLaterales, ...viasHorizontales];
@@ -410,7 +407,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         };
       });
 
-    // Corredor central de vías verticales (incluye ambas vías y la berma arbolada del medio)
     const corredorVertical =
       viasVerticales.length > 0
         ? (() => {
@@ -425,7 +421,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
           })()
         : null;
 
-    // Corredor central de vías horizontales (incluye ambas vías horizontales y la franja entre ellas)
     const corredorHorizontal =
       viasHorizontales.length > 0
         ? (() => {
@@ -444,7 +439,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       const cx = (casa.x0 + casa.x1) * 0.5;
       const cy = (casa.y0 + casa.y1) * 0.5;
 
-      // 1. Dentro de la elipse protegida de vereda / óvalo
       if (medidas) {
         const rxProtegido = medidas.rxExt + retiroLateralM - 0.15;
         const ryProtegido = medidas.ryExt + retiroLateralM - 0.15;
@@ -453,7 +447,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         }
       }
 
-      // 2. Encima de cualquier franja vial
       for (const b of cajasVias) {
         const solapaX = Math.max(casa.x0, b.minX) < Math.min(casa.x1, b.maxX);
         const solapaY = Math.max(casa.y0, b.minY) < Math.min(casa.y1, b.maxY);
@@ -462,7 +455,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         }
       }
 
-      // 3. Dentro del corredor de vías centrales verticales (arriba / abajo)
       if (
         corredorVertical &&
         cx > corredorVertical.minX &&
@@ -473,7 +465,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         return true;
       }
 
-      // 4. Dentro del corredor de vías horizontales (izquierda / derecha)
       if (
         corredorHorizontal &&
         cy > corredorHorizontal.minY &&
@@ -525,7 +516,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const ryLimite = medidas ? medidas.ryExt + retiroLateralM : 14;
     const rxLimite = medidas ? medidas.rxExt + retiroLateralM : 14;
 
-    // 1. Tramos verticales: solo bordes exteriores de ramales laterales
     for (const ramal of ramalesLaterales) {
       if (ramal.length < 4) continue;
       const xs = ramal.map((p) => p.x);
@@ -591,7 +581,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       }
     }
 
-    // 2. Tramos horizontales: solo bordes exteriores de vías horizontales
     for (const viaX of viasHorizontales) {
       if (viaX.length < 4) continue;
       const xs = viaX.map((p) => p.x);
@@ -687,16 +676,13 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     ctx.save();
 
-    // Volumen de la casa pegado directamente a la casa vecina (sin contenedor ni marco exterior)
     ctx.fillStyle = paleta.muro;
     ctx.fillRect(edifX, edifY, edifW, edifH);
 
-    // Medianera fina entre casas contiguas
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.lineWidth = Math.max(0.8, 0.06 * escalaPxPorMetro);
     ctx.strokeRect(edifX, edifY, edifW, edifH);
 
-    // Techo interior limpio
     const mTecho = Math.max(1.6, Math.min(edifW, edifH) * 0.2);
     const techoW = Math.max(2, edifW - mTecho * 2);
     const techoH = Math.max(2, edifH - mTecho * 2);
@@ -704,7 +690,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.fillStyle = paleta.techo;
     ctx.fillRect(edifX + mTecho, edifY + mTecho, techoW, techoH);
 
-    // Cumbrera / detalle suave del techo
     ctx.strokeStyle = paleta.detalle;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
@@ -1563,6 +1548,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   private dibujarArbolesViasCentrales(
     ctx: CanvasRenderingContext2D,
     viasVerticales: Punto2D[][],
+    medidasOvalo: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
     aPantalla: (pt: Punto2D) => Punto2D,
     escalaPxPorMetro: number,
     colorFollajeClaro: string,
@@ -1579,57 +1565,96 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       return;
     }
 
+    // Se ordenan las vías por su posición real en X: no se asume cuál viene primero en el arreglo
+    const limitesVias = viasVerticales
+      .map((via) => {
+        const xs = via.map((p) => p.x);
+        return { min: Math.min(...xs), max: Math.max(...xs) };
+      })
+      .sort((a, b) => a.min + a.max - (b.min + b.max));
+
     const xIzqBerma =
-      viasVerticales.length >= 2
-        ? Math.max(...viasVerticales[0].map((p) => p.x))
-        : Math.min(...todasLasX);
+      limitesVias.length >= 2 ? limitesVias[0].max : Math.min(...todasLasX) + 1.5;
     const xDerBerma =
-      viasVerticales.length >= 2
-        ? Math.min(...viasVerticales[1].map((p) => p.x))
-        : Math.max(...todasLasX);
+      limitesVias.length >= 2 ? limitesVias[1].min : Math.max(...todasLasX) - 1.5;
 
     const centroEntreViasX = (xIzqBerma + xDerBerma) * 0.5;
     const minY = Math.min(...todasLasY);
     const maxY = Math.max(...todasLasY);
-    const limitePuenteY = 3.6;
+    const limitePuenteY = 3.4;
 
-    this.dibujarTexturaVerdeBermaCentral(
+    const tramosVisiblesY: [number, number][] = [];
+    if (medidasOvalo) {
+      if (-medidasOvalo.ryExt - 0.05 > minY + 0.2) {
+        tramosVisiblesY.push([minY + 0.05, -medidasOvalo.ryExt - 0.05]);
+      }
+      if (-limitePuenteY > -medidasOvalo.ryInt + 0.2) {
+        tramosVisiblesY.push([-medidasOvalo.ryInt + 0.05, -limitePuenteY]);
+      }
+      if (medidasOvalo.ryInt - 0.05 > limitePuenteY + 0.2) {
+        tramosVisiblesY.push([limitePuenteY, medidasOvalo.ryInt - 0.05]);
+      }
+      if (maxY - 0.05 > medidasOvalo.ryExt + 0.2) {
+        tramosVisiblesY.push([medidasOvalo.ryExt + 0.05, maxY - 0.05]);
+      }
+    } else {
+      tramosVisiblesY.push([minY + 0.05, -limitePuenteY]);
+      tramosVisiblesY.push([limitePuenteY, maxY - 0.05]);
+    }
+
+    // 1. Césped con corte en franjas, sardineles y veredas grises peatonales a cada lado
+    const posicionesCrucesY = this.dibujarTexturaVerdeBermaCentral(
       ctx,
       xIzqBerma,
       xDerBerma,
-      minY,
-      maxY,
-      limitePuenteY,
+      tramosVisiblesY,
       aPantalla,
       escalaPxPorMetro
     );
 
-    const radioCopa = Math.max(4.8, 0.58 * escalaPxPorMetro);
-    const paletasArboles = [
-      { claro: '#4ade80', oscuro: '#14532d' },
-      { claro: '#22c55e', oscuro: '#166534' },
-      { claro: '#86efac', oscuro: '#15803d' },
-      { claro: '#a3e635', oscuro: '#365314' }
-    ];
+    // 2. Árboles distribuidos de forma pareja a lo largo de cada tramo (esquivando el cruce peatonal)
+    const anchoBerma = xDerBerma - xIzqBerma;
+    const radioCopa = Math.max(
+      5,
+      Math.min(0.7 * escalaPxPorMetro, anchoBerma * 0.4 * escalaPxPorMetro)
+    );
+    const radioCopaM = radioCopa / escalaPxPorMetro;
+    const separacionM = Math.max(3.4, radioCopaM * 2.9);
+    const margenCruceM = 0.55 + radioCopaM * 0.85;
 
     let idx = 0;
-    for (let y = minY + 3.5; y <= maxY - 3.5; y += 7.0) {
-      if (Math.abs(y) <= limitePuenteY) {
-        idx++;
-        continue;
+    for (const [yDesde, yHasta] of tramosVisiblesY) {
+      if (yHasta - yDesde < 2.2) continue;
+
+      const cruce = posicionesCrucesY.find((yc) => yc > yDesde && yc < yHasta);
+      const subtramos: [number, number][] =
+        cruce !== undefined
+          ? [
+              [yDesde, cruce - margenCruceM],
+              [cruce + margenCruceM, yHasta]
+            ]
+          : [[yDesde, yHasta]];
+
+      for (const [a, b] of subtramos) {
+        const largo = b - a;
+        if (largo < radioCopaM * 1.6) continue;
+
+        const cantidad = Math.max(1, Math.floor(largo / separacionM));
+        for (let i = 0; i < cantidad; i++) {
+          const y = a + ((i + 0.5) * largo) / cantidad;
+          const pt = aPantalla({ x: centroEntreViasX, y });
+          this.dibujarArbolMedianaFrondoso(
+            ctx,
+            pt.x,
+            pt.y,
+            radioCopa,
+            idx,
+            colorFollajeClaro,
+            colorFollajeOscuro
+          );
+          idx++;
+        }
       }
-      const pt = aPantalla({ x: centroEntreViasX, y });
-      const paleta = paletasArboles[idx % paletasArboles.length];
-      this.dibujarArbolCenital(
-        ctx,
-        pt.x,
-        pt.y,
-        radioCopa,
-        idx,
-        idx % 2 === 0 ? paleta.claro : colorFollajeClaro,
-        idx % 2 === 0 ? paleta.oscuro : colorFollajeOscuro
-      );
-      idx++;
     }
 
     ctx.restore();
@@ -1639,119 +1664,344 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx: CanvasRenderingContext2D,
     xIzqBerma: number,
     xDerBerma: number,
-    minY: number,
-    maxY: number,
-    limitePuenteY: number,
+    tramosY: [number, number][],
     aPantalla: (pt: Punto2D) => Punto2D,
     escalaPxPorMetro: number
-  ): void {
+  ): number[] {
     const anchoBerma = xDerBerma - xIzqBerma;
-    if (anchoBerma <= 0.4) return;
+    if (anchoBerma <= 0.2) return [];
 
-    const tramosY: [number, number][] = [
-      [minY + 0.2, -limitePuenteY],
-      [limitePuenteY, maxY - 0.2]
-    ];
+    // Reparto transversal: [vereda gris | sardinel | césped | sardinel | vereda gris]
+    const anchoVeredaM = Math.max(0.12, Math.min(0.9, anchoBerma * 0.2));
+    const anchoSardinelM = Math.max(0.04, Math.min(0.09, anchoBerma * 0.03));
+    const xCespedIzq = xIzqBerma + anchoVeredaM + anchoSardinelM;
+    const xCespedDer = xDerBerma - anchoVeredaM - anchoSardinelM;
+    const anchoCespedM = xCespedDer - xCespedIzq;
 
-    const grosorBordeBerma = Math.max(1.0, 0.09 * escalaPxPorMetro);
+    const crucesDibujadosY: number[] = [];
 
-    for (const [yDesde, yHasta] of tramosY) {
-      if (yHasta - yDesde <= 0.4) continue;
+    // Convierte un rectángulo en metros a píxeles (el eje Y del mundo está invertido en pantalla)
+    const rectPx = (xa: number, xb: number, ya: number, yb: number) => {
+      const p1 = aPantalla({ x: xa, y: yb });
+      const p2 = aPantalla({ x: xb, y: ya });
+      return { x: p1.x, y: p1.y, w: p2.x - p1.x, h: p2.y - p1.y };
+    };
 
-      const pTopLeft = aPantalla({ x: xIzqBerma, y: yHasta });
-      const pBotRight = aPantalla({ x: xDerBerma, y: yDesde });
-      const xPx = pTopLeft.x;
-      const yPx = pTopLeft.y;
-      const anchoPx = Math.max(4, pBotRight.x - pTopLeft.x);
-      const altoPx = Math.max(4, pBotRight.y - pTopLeft.y);
+    const hash = (a: number, b: number): number => {
+      const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
 
+    const pintarVereda = (xa: number, xb: number, yDesde: number, yHasta: number): void => {
+      const r = rectPx(xa, xb, yDesde, yHasta);
+
+      // Base de adoquín/cemento gris con ligera variación transversal
+      const g = ctx.createLinearGradient(r.x, 0, r.x + r.w, 0);
+      g.addColorStop(0, '#98a4b4');
+      g.addColorStop(0.5, '#b3bdca');
+      g.addColorStop(1, '#98a4b4');
+      ctx.fillStyle = g;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+
+      // Grano de concreto encima del degradado
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(xPx, yPx, anchoPx, altoPx);
-      ctx.clip();
+      ctx.globalAlpha = 0.4;
+      ctx.fillStyle = this.obtenerPatronTextura(ctx, 'concreto', '#a9b4c3');
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.restore();
 
-      ctx.fillStyle = '#1b4332';
-      ctx.fillRect(xPx, yPx, anchoPx, altoPx);
-
-      const padInterior = Math.max(1.5, anchoPx * 0.12);
-      ctx.fillStyle = '#2d6a4f';
-      ctx.fillRect(
-        xPx + padInterior,
-        yPx,
-        Math.max(2, anchoPx - padInterior * 2),
-        altoPx
-      );
-
-      const pasoEntrelazado = Math.max(10, 1.3 * escalaPxPorMetro);
-      ctx.lineWidth = Math.max(3, 0.45 * escalaPxPorMetro);
-      ctx.lineCap = 'round';
-
-      for (let sy = yPx - anchoPx; sy < yPx + altoPx + anchoPx; sy += pasoEntrelazado) {
-        ctx.strokeStyle = 'rgba(116, 198, 157, 0.28)';
+      // Losetas alternadas + juntas transversales cada 0.7 m
+      const pasoLosaM = 0.7;
+      let n = 0;
+      for (let y = yDesde; y < yHasta; y += pasoLosaM, n++) {
+        if (n % 2 === 0) {
+          const losa = rectPx(xa, xb, y, Math.min(y + pasoLosaM, yHasta));
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+          ctx.fillRect(losa.x, losa.y, losa.w, losa.h);
+        }
+        const p = aPantalla({ x: xa, y });
         ctx.beginPath();
-        ctx.moveTo(xPx, sy);
-        ctx.lineTo(xPx + anchoPx, sy + anchoPx * 0.65);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(15, 42, 29, 0.34)';
-        ctx.beginPath();
-        ctx.moveTo(xPx + anchoPx, sy);
-        ctx.lineTo(xPx, sy + anchoPx * 0.65);
+        ctx.moveTo(r.x, p.y);
+        ctx.lineTo(r.x + r.w, p.y);
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.38)';
+        ctx.lineWidth = 0.8;
         ctx.stroke();
       }
 
-      ctx.strokeStyle = 'rgba(134, 239, 172, 0.55)';
-      ctx.lineWidth = grosorBordeBerma;
+      // Junta longitudinal central cuando la vereda es suficientemente ancha
+      if (xb - xa > 0.45) {
+        ctx.beginPath();
+        ctx.moveTo(r.x + r.w / 2, r.y);
+        ctx.lineTo(r.x + r.w / 2, r.y + r.h);
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.3)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    };
+
+    for (const [yDesde, yHasta] of tramosY) {
+      const largoTramo = yHasta - yDesde;
+      if (largoTramo <= 0.3) continue;
+
+      const tramo = rectPx(xIzqBerma, xDerBerma, yDesde, yHasta);
+      const cesped = rectPx(xCespedIzq, xCespedDer, yDesde, yHasta);
+
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(xPx + padInterior, yPx);
-      ctx.lineTo(xPx + padInterior, yPx + altoPx);
-      ctx.moveTo(xPx + anchoPx - padInterior, yPx);
-      ctx.lineTo(xPx + anchoPx - padInterior, yPx + altoPx);
-      ctx.stroke();
+      ctx.rect(tramo.x, tramo.y, tramo.w, tramo.h);
+      ctx.clip();
+
+      // 1. Césped base con degradado: más oscuro junto al sardinel, más vivo al centro
+      const gCesped = ctx.createLinearGradient(cesped.x, 0, cesped.x + cesped.w, 0);
+      gCesped.addColorStop(0, '#1b4d32');
+      gCesped.addColorStop(0.5, '#27733f');
+      gCesped.addColorStop(1, '#1b4d32');
+      ctx.fillStyle = gCesped;
+      ctx.fillRect(cesped.x, cesped.y, cesped.w, cesped.h);
+
+      // 2. Franjas de corte (efecto césped recién cortado)
+      const franjaM = 1.2;
+      let k = 0;
+      for (let y = yDesde; y < yHasta; y += franjaM, k++) {
+        const fr = rectPx(xCespedIzq, xCespedDer, y, Math.min(y + franjaM, yHasta));
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(190, 242, 100, 0.07)' : 'rgba(2, 20, 10, 0.10)';
+        ctx.fillRect(fr.x, fr.y, fr.w, fr.h);
+      }
+
+      // 3. Briznas de pasto (trazos cortos inclinados) y pequeñas florecillas
+      const tonosBrizna = [
+        'rgba(134, 239, 172, 0.55)',
+        'rgba(74, 222, 128, 0.50)',
+        'rgba(163, 230, 53, 0.40)',
+        'rgba(20, 83, 45, 0.70)'
+      ];
+      const alturaBrizna = Math.max(1.6, 0.15 * escalaPxPorMetro);
+      const columnas = Math.max(3, Math.round(anchoCespedM / 0.28));
+      const pasoX = anchoCespedM / columnas;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(0.8, 0.04 * escalaPxPorMetro);
+
+      let fila = 0;
+      for (let y = yDesde + 0.2; y <= yHasta - 0.2; y += 0.42) {
+        fila++;
+        for (let c = 0; c < columnas; c++) {
+          const fx = hash(fila, c);
+          const fy = hash(c + 17.3, fila + 5.1);
+          const p = aPantalla({
+            x: xCespedIzq + (c + fx) * pasoX,
+            y: y + (fy - 0.5) * 0.3
+          });
+          const inclinacion = (fx - 0.5) * alturaBrizna * 1.1;
+
+          ctx.strokeStyle = tonosBrizna[(fila + c) % tonosBrizna.length];
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + inclinacion, p.y - alturaBrizna);
+          ctx.moveTo(p.x + 0.8, p.y);
+          ctx.lineTo(p.x + 0.8 - inclinacion * 0.6, p.y - alturaBrizna * 0.8);
+          ctx.stroke();
+
+          // Florecillas blancas/amarillas ocasionales
+          if (fx > 0.94) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y - alturaBrizna, Math.max(0.9, 0.05 * escalaPxPorMetro), 0, Math.PI * 2);
+            ctx.fillStyle = fy > 0.5 ? 'rgba(254, 249, 195, 0.9)' : 'rgba(253, 224, 71, 0.85)';
+            ctx.fill();
+          }
+        }
+      }
+
+      // 4. Sombra interior del césped junto a los sardineles (da profundidad)
+      const anchoSombraM = Math.min(0.16, anchoCespedM * 0.2);
+      for (const [sa, sb] of [
+        [xCespedIzq, xCespedIzq + anchoSombraM],
+        [xCespedDer - anchoSombraM, xCespedDer]
+      ] as [number, number][]) {
+        const s = rectPx(sa, sb, yDesde, yHasta);
+        ctx.fillStyle = 'rgba(0, 12, 6, 0.28)';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+      }
+
+      // 5. Sardineles (borde elevado claro entre césped y vereda)
+      for (const [sa, sb] of [
+        [xIzqBerma + anchoVeredaM, xCespedIzq],
+        [xCespedDer, xDerBerma - anchoVeredaM]
+      ] as [number, number][]) {
+        const s = rectPx(sa, sb, yDesde, yHasta);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+      }
+
+      // 6. Veredas grises a ambos lados: por donde caminan las personas
+      pintarVereda(xIzqBerma, xIzqBerma + anchoVeredaM, yDesde, yHasta);
+      pintarVereda(xDerBerma - anchoVeredaM, xDerBerma, yDesde, yHasta);
+
+      // 7. Paso peatonal transversal (conecta ambas veredas) en tramos largos
+      if (largoTramo >= 8.5) {
+        const yCruce = yDesde + largoTramo * 0.5;
+        const anchoCruceM = 1.1;
+        crucesDibujadosY.push(yCruce);
+
+        const cr = rectPx(xIzqBerma, xDerBerma, yCruce - anchoCruceM / 2, yCruce + anchoCruceM / 2);
+        ctx.fillStyle = '#b3bdca';
+        ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
+
+        // Juntas de losas a lo largo del cruce
+        const pasoJuntaM = 0.5;
+        for (let x = xIzqBerma + pasoJuntaM; x < xDerBerma; x += pasoJuntaM) {
+          const p = aPantalla({ x, y: yCruce });
+          ctx.beginPath();
+          ctx.moveTo(p.x, cr.y);
+          ctx.lineTo(p.x, cr.y + cr.h);
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.32)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+
+        // Bordes del cruce
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.9)';
+        ctx.lineWidth = Math.max(1, 0.07 * escalaPxPorMetro);
+        ctx.beginPath();
+        ctx.moveTo(cr.x, cr.y);
+        ctx.lineTo(cr.x + cr.w, cr.y);
+        ctx.moveTo(cr.x, cr.y + cr.h);
+        ctx.lineTo(cr.x + cr.w, cr.y + cr.h);
+        ctx.stroke();
+      }
 
       ctx.restore();
     }
 
-    const margenX = anchoBerma * 0.14;
-    const xMin = xIzqBerma + margenX;
-    const xMax = xDerBerma - margenX;
-    const pasoY = 0.78;
-    const pasoX = Math.max(0.42, (xMax - xMin) / 4);
+    return crucesDibujadosY;
+  }
 
-    const tonosPuntos = [
-      'rgba(134, 239, 172, 0.72)',
-      'rgba(74, 222, 128, 0.62)',
-      'rgba(250, 204, 21, 0.65)',
-      'rgba(251, 146, 60, 0.58)'
+  /**
+   * Árbol cenital detallado para la franja central:
+   * sombra suave, copa lobulada con degradados, luz desde arriba-izquierda,
+   * hojitas sueltas y (en una de cada cuatro variantes) copa florecida.
+   */
+  private dibujarArbolMedianaFrondoso(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radio: number,
+    variante: number,
+    colorClaro: string,
+    colorOscuro: string
+  ): void {
+    const rnd = (n: number): number => {
+      const s = Math.sin((variante + 1) * 12.9898 + n * 78.233) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    const paletas = [
+      { borde: colorOscuro, exterior: '#14532d', medio: '#16a34a', luz: colorClaro },
+      { borde: '#14401f', exterior: '#166534', medio: '#65a30d', luz: '#bef264' },
+      { borde: '#064e3b', exterior: '#047857', medio: '#10b981', luz: '#6ee7b7' }
     ];
+    const pal = paletas[variante % paletas.length];
+    const florece = variante % 4 === 3;
 
-    const radioPuntoBase = Math.max(1.3, 0.13 * escalaPxPorMetro);
+    ctx.save();
+    ctx.translate(cx, cy);
 
-    let fila = 0;
-    for (let y = minY + 0.6; y <= maxY - 0.6; y += pasoY) {
-      fila++;
-      if (Math.abs(y) <= limitePuenteY) continue;
+    // Sombra proyectada suave (hacia abajo-derecha)
+    const sx = radio * 0.3;
+    const sy = radio * 0.38;
+    const sombra = ctx.createRadialGradient(sx, sy, radio * 0.2, sx, sy, radio * 1.25);
+    sombra.addColorStop(0, 'rgba(2, 10, 6, 0.62)');
+    sombra.addColorStop(0.7, 'rgba(2, 10, 6, 0.34)');
+    sombra.addColorStop(1, 'rgba(2, 10, 6, 0)');
+    ctx.beginPath();
+    ctx.arc(sx, sy, radio * 1.25, 0, Math.PI * 2);
+    ctx.fillStyle = sombra;
+    ctx.fill();
 
-      let col = 0;
-      for (let x = xMin; x <= xMax + 0.01; x += pasoX) {
-        col++;
-        const hash = Math.sin(fila * 12.9898 + col * 78.233) * 43758.5453;
-        const frac = hash - Math.floor(hash);
-        const offsetX = (frac - 0.5) * pasoX * 0.65;
-        const hashY = Math.sin(fila * 39.3467 + col * 11.135) * 24634.6345;
-        const fracY = hashY - Math.floor(hashY);
-        const offsetY = (fracY - 0.5) * pasoY * 0.65;
+    const lobulo = (
+      ang: number,
+      dist: number,
+      r: number,
+      c1: string,
+      c2: string,
+      borde?: string
+    ): void => {
+      const lx = Math.cos(ang) * dist;
+      const ly = Math.sin(ang) * dist;
+      const g = ctx.createRadialGradient(lx - r * 0.3, ly - r * 0.35, r * 0.1, lx, ly, r);
+      g.addColorStop(0, c1);
+      g.addColorStop(1, c2);
+      ctx.beginPath();
+      ctx.arc(lx, ly, r, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+      if (borde) {
+        ctx.strokeStyle = borde;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    };
 
-        const pt = aPantalla({ x: x + offsetX, y: y + offsetY });
-        const colorPunto = tonosPuntos[(fila + col * 2) % tonosPuntos.length];
-        const radioPunto = radioPuntoBase * (0.72 + frac * 0.75);
+    // Anillo exterior (más oscuro, define la silueta irregular de la copa)
+    const nExt = 10;
+    for (let i = 0; i < nExt; i++) {
+      const ang = (i / nExt) * Math.PI * 2 + rnd(i) * 0.35;
+      const dist = radio * (0.5 + rnd(i + 20) * 0.1);
+      const r = radio * (0.36 + rnd(i + 40) * 0.08);
+      lobulo(ang, dist, r, pal.medio, pal.exterior, pal.borde);
+    }
 
+    // Anillo medio (volumen intermedio)
+    const nMed = 7;
+    for (let i = 0; i < nMed; i++) {
+      const ang = (i / nMed) * Math.PI * 2 + 0.4 + rnd(i + 60) * 0.4;
+      const dist = radio * (0.26 + rnd(i + 80) * 0.1);
+      const r = radio * (0.34 + rnd(i + 100) * 0.06);
+      lobulo(ang, dist, r, pal.luz, pal.medio);
+    }
+
+    // Corona luminosa desplazada hacia la luz (arriba-izquierda)
+    const gLuz = ctx.createRadialGradient(
+      -radio * 0.2,
+      -radio * 0.22,
+      radio * 0.04,
+      -radio * 0.12,
+      -radio * 0.14,
+      radio * 0.55
+    );
+    gLuz.addColorStop(0, pal.luz);
+    gLuz.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.beginPath();
+    ctx.arc(-radio * 0.12, -radio * 0.14, radio * 0.55, 0, Math.PI * 2);
+    ctx.fillStyle = gLuz;
+    ctx.globalAlpha = 0.85;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Hojitas claras y oscuras para dar textura
+    for (let i = 0; i < 26; i++) {
+      const ang = rnd(i + 200) * Math.PI * 2;
+      const d = Math.sqrt(rnd(i + 230)) * radio * 0.88;
+      const r = radio * (0.035 + rnd(i + 260) * 0.04);
+      ctx.beginPath();
+      ctx.arc(Math.cos(ang) * d, Math.sin(ang) * d, r, 0, Math.PI * 2);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(5, 46, 22, 0.45)' : 'rgba(220, 252, 231, 0.40)';
+      ctx.fill();
+    }
+
+    // Flores (solo en algunas variantes)
+    if (florece) {
+      const tonosFlor = ['#fbcfe8', '#f9a8d4', '#fde68a'];
+      for (let i = 0; i < 16; i++) {
+        const ang = rnd(i + 300) * Math.PI * 2;
+        const d = Math.sqrt(rnd(i + 330)) * radio * 0.85;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, radioPunto, 0, Math.PI * 2);
-        ctx.fillStyle = colorPunto;
+        ctx.arc(Math.cos(ang) * d, Math.sin(ang) * d, Math.max(1, radio * 0.06), 0, Math.PI * 2);
+        ctx.fillStyle = tonosFlor[i % tonosFlor.length];
         ctx.fill();
       }
     }
+
+    ctx.restore();
   }
 
   private dibujarArbolCenital(
@@ -1765,31 +2015,34 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
   ): void {
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate((variante * 1.15) % (Math.PI * 2));
+    ctx.rotate((variante * 1.05) % (Math.PI * 2));
 
+    // Sombra amplia sobre el césped para separar volumen
     ctx.beginPath();
-    ctx.ellipse(radio * 0.22, radio * 0.26, radio * 1.04, radio * 0.92, 0.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.58)';
+    ctx.ellipse(radio * 0.24, radio * 0.28, radio * 1.12, radio * 0.98, 0.35, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(3, 18, 10, 0.65)';
     ctx.fill();
 
-    ctx.strokeStyle = '#5c4033';
-    ctx.lineWidth = Math.max(1.0, radio * 0.14);
+    // Ramas visibles bajo el follaje
+    ctx.strokeStyle = '#4a2e1b';
+    ctx.lineWidth = Math.max(1.4, radio * 0.15);
     ctx.lineCap = 'round';
-    const angulosRamas = [-2.2, -0.8, 0.6, 1.9, 2.9];
+    const angulosRamas = [-2.3, -0.9, 0.5, 1.8, 2.85];
     for (const angR of angulosRamas) {
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(angR) * radio * 0.68, Math.sin(angR) * radio * 0.68);
+      ctx.lineTo(Math.cos(angR) * radio * 0.72, Math.sin(angR) * radio * 0.72);
       ctx.stroke();
     }
 
+    // Copa frondosa multicapa con contorno oscuro para destacarse nítidamente sobre el césped
     const racimos = [
-      { dx: -0.45, dy: -0.35, rx: 0.44, ry: 0.34, rot: -0.4, fill: '#22c55e' },
-      { dx: 0.46, dy: -0.3, rx: 0.42, ry: 0.32, rot: 0.5, fill: '#15803d' },
-      { dx: 0.42, dy: 0.38, rx: 0.45, ry: 0.33, rot: -0.3, fill: '#16a34a' },
-      { dx: -0.44, dy: 0.35, rx: 0.4, ry: 0.31, rot: 0.4, fill: '#4ade80' },
-      { dx: 0.02, dy: -0.52, rx: 0.38, ry: 0.28, rot: 0.1, fill: '#4ade80' },
-      { dx: -0.05, dy: 0.48, rx: 0.36, ry: 0.27, rot: -0.2, fill: '#22c55e' }
+      { dx: -0.48, dy: -0.36, rx: 0.48, ry: 0.38, rot: -0.4, fill: '#16a34a' },
+      { dx: 0.48, dy: -0.32, rx: 0.46, ry: 0.36, rot: 0.5, fill: '#15803d' },
+      { dx: 0.45, dy: 0.4, rx: 0.49, ry: 0.37, rot: -0.3, fill: '#166534' },
+      { dx: -0.46, dy: 0.38, rx: 0.44, ry: 0.35, rot: 0.4, fill: '#22c55e' },
+      { dx: 0.03, dy: -0.56, rx: 0.42, ry: 0.32, rot: 0.1, fill: '#4ade80' },
+      { dx: -0.04, dy: 0.52, rx: 0.4, ry: 0.31, rot: -0.2, fill: '#15803d' }
     ];
 
     for (const r of racimos) {
@@ -1806,22 +2059,24 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       ctx.fillStyle = r.fill;
       ctx.fill();
       ctx.strokeStyle = colorOscuro;
-      ctx.lineWidth = 0.85;
+      ctx.lineWidth = 1.25;
       ctx.stroke();
     }
 
+    // Corona central frondosa y luminosa
     ctx.beginPath();
-    ctx.ellipse(-radio * 0.08, -radio * 0.06, radio * 0.66, radio * 0.56, 0.25, 0, Math.PI * 2);
+    ctx.ellipse(-radio * 0.06, -radio * 0.05, radio * 0.72, radio * 0.62, 0.25, 0, Math.PI * 2);
     ctx.fillStyle = colorClaro;
     ctx.fill();
     ctx.strokeStyle = colorOscuro;
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
 
+    // Brotes frescos en la copa
     const brotes = [
-      { x: -0.22, y: -0.18, r: 0.22, color: '#bbf7d0' },
-      { x: 0.18, y: -0.12, r: 0.19, color: '#86efac' },
-      { x: 0.04, y: 0.16, r: 0.17, color: '#fef08a' }
+      { x: -0.24, y: -0.18, r: 0.24, color: '#bbf7d0' },
+      { x: 0.2, y: -0.12, r: 0.21, color: '#86efac' },
+      { x: 0.04, y: 0.18, r: 0.18, color: '#dcfce7' }
     ];
     for (const b of brotes) {
       ctx.beginPath();
@@ -2404,11 +2659,109 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     };
   }
 
+  private readonly patronesTextura = new Map<string, CanvasPattern>();
+
+  /**
+   * Devuelve un patrón repetible con grano realista (asfalto, concreto o césped).
+   * Se genera una sola vez y se reutiliza. Si algo falla, devuelve el color plano.
+   */
+  private obtenerPatronTextura(
+    ctx: CanvasRenderingContext2D,
+    tipo: 'asfalto' | 'concreto' | 'cesped',
+    colorRespaldo: string
+  ): CanvasPattern | string {
+    const guardado = this.patronesTextura.get(tipo);
+    if (guardado) return guardado;
+
+    const lado = 192;
+    const lienzo = ctx.canvas.ownerDocument.createElement('canvas');
+    lienzo.width = lado;
+    lienzo.height = lado;
+    const c = lienzo.getContext('2d');
+    if (!c) return colorRespaldo;
+
+    // Generador pseudoaleatorio determinista (la textura no cambia entre redibujados)
+    let semilla = tipo === 'asfalto' ? 1234567 : tipo === 'concreto' ? 7654321 : 2468013;
+    const azar = (): number => {
+      semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+      return semilla / 4294967296;
+    };
+
+    const config = {
+      asfalto: { base: [14, 20, 30], amplitud: 9, mancha: 'rgba(148, 163, 184, 0.045)', manchaOscura: 'rgba(0, 0, 0, 0.20)', grano: 'rgba(148, 163, 184, 0.26)', poro: 'rgba(0, 0, 0, 0.45)', granos: 140, poros: 60 },
+      concreto: { base: [141, 153, 168], amplitud: 11, mancha: 'rgba(255, 255, 255, 0.06)', manchaOscura: 'rgba(30, 41, 59, 0.08)', grano: 'rgba(226, 232, 240, 0.30)', poro: 'rgba(30, 41, 59, 0.30)', granos: 90, poros: 130 },
+      cesped: { base: [31, 90, 54], amplitud: 14, mancha: 'rgba(190, 242, 100, 0.07)', manchaOscura: 'rgba(2, 20, 10, 0.16)', grano: 'rgba(134, 239, 172, 0.30)', poro: 'rgba(2, 20, 10, 0.35)', granos: 160, poros: 90 }
+    }[tipo];
+
+    // 1. Ruido fino píxel a píxel
+    const datos = c.createImageData(lado, lado);
+    for (let i = 0; i < datos.data.length; i += 4) {
+      const n = (azar() - 0.5) * 2 * config.amplitud;
+      datos.data[i] = Math.max(0, Math.min(255, config.base[0] + n));
+      datos.data[i + 1] = Math.max(0, Math.min(255, config.base[1] + n * (tipo === 'cesped' ? 1.5 : 1)));
+      datos.data[i + 2] = Math.max(0, Math.min(255, config.base[2] + n));
+      datos.data[i + 3] = 255;
+    }
+    c.putImageData(datos, 0, 0);
+
+    // 2. Manchas grandes y suaves (desgaste, parches claros y oscuros)
+    for (let i = 0; i < 60; i++) {
+      const x = azar() * lado;
+      const y = azar() * lado;
+      const r = 10 + azar() * 28;
+      const g = c.createRadialGradient(x, y, 0, x, y, r);
+      const color = i % 2 === 0 ? config.mancha : config.manchaOscura;
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 3. Granos claros (agregado / briznas) y poros oscuros
+    for (let i = 0; i < config.granos; i++) {
+      c.fillStyle = config.grano;
+      c.beginPath();
+      c.arc(azar() * lado, azar() * lado, 0.4 + azar() * 0.9, 0, Math.PI * 2);
+      c.fill();
+    }
+    for (let i = 0; i < config.poros; i++) {
+      c.fillStyle = config.poro;
+      c.beginPath();
+      c.arc(azar() * lado, azar() * lado, 0.4 + azar() * 0.8, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 4. Pequeñas grietas finas en el asfalto
+    if (tipo === 'asfalto') {
+      c.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      c.lineWidth = 0.7;
+      for (let i = 0; i < 5; i++) {
+        let x = 20 + azar() * (lado - 40);
+        let y = 20 + azar() * (lado - 40);
+        c.beginPath();
+        c.moveTo(x, y);
+        for (let k = 0; k < 6; k++) {
+          x += (azar() - 0.5) * 14;
+          y += (azar() - 0.3) * 12;
+          c.lineTo(x, y);
+        }
+        c.stroke();
+      }
+    }
+
+    const patron = ctx.createPattern(lienzo, 'repeat');
+    if (!patron) return colorRespaldo;
+    this.patronesTextura.set(tipo, patron);
+    return patron;
+  }
+
   private dibujarPoligonoRelleno(
     ctx: CanvasRenderingContext2D,
     puntos: Punto2D[],
     aPantalla: (pt: Punto2D) => Punto2D,
-    colorRelleno: string,
+    colorRelleno: string | CanvasPattern | CanvasGradient,
     colorBorde: string | null,
     grosorBorde: number
   ): void {
@@ -2841,12 +3194,12 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const holguraSardinelM = 0.2;
     const anchoFajaVerdeM = 0.95;
     const anchoVeredaM = 1.65;
-    const rellenoVereda = 'rgba(148, 163, 184, 0.11)';
+    const rellenoVereda = this.obtenerPatronTextura(ctx, 'concreto', '#8d99a8');
     const bordePrincipal = 'rgba(241, 245, 249, 0.85)';
     const bordeSecundario = 'rgba(203, 213, 225, 0.52)';
-    const trazoAchurado = 'rgba(226, 232, 240, 0.38)';
+    const trazoAchurado = 'rgba(30, 41, 59, 0.30)';
     const colorPasePeatonal = 'rgba(248, 250, 252, 0.88)';
-    const rellenoVerdeEntradaSalida = 'rgba(34, 197, 94, 0.28)';
+    const rellenoVerdeEntradaSalida = this.obtenerPatronTextura(ctx, 'cesped', '#1f5a36');
     const bordeVerdeEntradaSalida = 'rgba(134, 239, 172, 0.85)';
     const grosorBorde = Math.max(1.0, 0.1 * escalaPxPorMetro);
 

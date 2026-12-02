@@ -81,14 +81,16 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const anchoCanvas = canvas.width;
     const altoCanvas = canvas.height;
 
-    // Paleta inspirada en el plano técnico enviado
+    // Paleta de plano técnico oscuro
     const colorFondo = '#070a0f';
     const colorAsfalto = '#0e141e';
     const colorSardinel = '#cbd5e1';
-    const colorLineaBorde = 'rgba(241, 245, 249, 0.78)';
+    const colorLineaBorde = 'rgba(241, 245, 249, 0.85)';
     const colorLineaCarril = 'rgba(255, 255, 255, 0.72)';
     const colorVerdePlano = '#22c55e';
     const colorVerdeOscuro = '#14532d';
+    const colorRojoCanalizacion = 'rgba(239, 68, 68, 0.58)';
+    const colorBordeRojo = 'rgba(248, 113, 113, 0.95)';
 
     ctx.clearRect(0, 0, anchoCanvas, altoCanvas);
     ctx.fillStyle = colorFondo;
@@ -126,10 +128,18 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         ? geom.franjasViales[geom.franjasViales.length - 1]
         : null;
 
-    // 1. Vías horizontales de paso inferior y sus 2 carriles
+    const medidasOvalo = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
+
+    // 1. Vías horizontales y sus 2 carriles
     for (const viaX of viasHorizontales) {
-      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, colorAsfalto, colorSardinel, 1.3);
-      this.dibujarBordesFranjaHorizontal(ctx, viaX, aPantalla, colorLineaBorde);
+      this.dibujarPoligonoRelleno(ctx, viaX, aPantalla, colorAsfalto, null, 0);
+      this.dibujarBordesFranjaHorizontalSinCorteOvalo(
+        ctx,
+        viaX,
+        medidasOvalo,
+        aPantalla,
+        colorLineaBorde
+      );
     }
 
     ctx.save();
@@ -164,12 +174,24 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     // 3. Vías verticales centrales y ramales laterales
     for (const viaY of viasVerticales) {
-      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, colorSardinel, 1.3);
-      this.dibujarBordesFranjaVertical(ctx, viaY, aPantalla, colorLineaBorde);
+      this.dibujarPoligonoRelleno(ctx, viaY, aPantalla, colorAsfalto, null, 0);
+      this.dibujarBordesFranjaVerticalSinCorteOvalo(
+        ctx,
+        viaY,
+        medidasOvalo,
+        aPantalla,
+        colorLineaBorde
+      );
     }
     for (const ramal of ramalesLaterales) {
-      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, colorSardinel, 1.3);
-      this.dibujarBordesFranjaVertical(ctx, ramal, aPantalla, colorLineaBorde);
+      this.dibujarPoligonoRelleno(ctx, ramal, aPantalla, colorAsfalto, null, 0);
+      this.dibujarBordesFranjaVerticalSinCorteOvalo(
+        ctx,
+        ramal,
+        medidasOvalo,
+        aPantalla,
+        colorLineaBorde
+      );
     }
 
     ctx.save();
@@ -179,7 +201,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     }
     ctx.restore();
 
-    // Marcas verdes de eje/separador en las vías verticales tal como en el plano
+    // Marcas verdes de eje/separador en las vías verticales
     this.dibujarMarcasVerdesVias(
       ctx,
       viasVerticales,
@@ -188,7 +210,25 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorVerdePlano
     );
 
-    const medidasOvalo = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
+    // Recuadro central de referencia en el cruce
+    this.dibujarRecuadroCentro(
+      ctx,
+      aPantalla,
+      transformacion.escalaPxPorMetro,
+      colorLineaBorde
+    );
+
+    // Pasos cebra y cajones rojos en los accesos/salidas
+    this.dibujarCebrasYZonasRojas(
+      ctx,
+      [...viasVerticales, ...ramalesLaterales],
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro,
+      colorRojoCanalizacion,
+      colorBordeRojo
+    );
 
     const actores = this.vehiculosEnEscena();
     const catalogo = this.catalogoVehiculos();
@@ -219,7 +259,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 5. Anillo del óvalo, bordes continuos y líneas punteadas de carril en TODO el perímetro (360°)
+    // 5. Anillo del óvalo, carriles 360° y bordes continuos abiertos en las uniones con las vías
     if (franjaAnillo) {
       this.dibujarPoligonoRelleno(
         ctx,
@@ -227,7 +267,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         aPantalla,
         colorAsfalto,
         colorSardinel,
-        1.6
+        1.0
       );
       this.dibujarLineasCarrilOvaloCompleto(
         ctx,
@@ -236,16 +276,16 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
         aPantalla,
         colorLineaCarril
       );
-      this.dibujarBordesContinuosOvalo(
+      this.dibujarBordesContinuosOvaloConUniones(
         ctx,
         franjaAnillo,
         geom,
+        [...viasVerticales, ...ramalesLaterales],
+        viasHorizontales,
         aPantalla,
         colorLineaBorde
       );
     }
-
-    
 
     // 6. Vehículos que circulan por el óvalo o entran/salen por los ramales (encima del óvalo)
     if (actores.length > 0) {
@@ -271,7 +311,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       );
     }
 
-    // 7. Semáforos
+    // 7. Semáforos (sin etiqueta de texto)
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
@@ -328,7 +368,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Pequeños acentos verdes en el perímetro de la isleta como en el plano
     const marcas = 12;
     for (let i = 0; i < marcas; i++) {
       const ang = (i / marcas) * Math.PI * 2;
@@ -374,9 +413,120 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.restore();
   }
 
-  private dibujarBordesFranjaVertical(
+  private dibujarRecuadroCentro(
+    ctx: CanvasRenderingContext2D,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number,
+    colorLinea: string
+  ): void {
+    const pTopLeft = aPantalla({ x: -9.5, y: 5.5 });
+    const pBotRight = aPantalla({ x: 9.5, y: -5.5 });
+    const anchoPx = Math.max(12, Math.abs(pBotRight.x - pTopLeft.x));
+    const altoPx = Math.max(10, Math.abs(pBotRight.y - pTopLeft.y));
+
+    ctx.save();
+    ctx.strokeStyle = colorLinea;
+    ctx.lineWidth = Math.max(1.1, 0.12 * escalaPxPorMetro);
+    ctx.strokeRect(pTopLeft.x, pTopLeft.y, anchoPx, altoPx);
+    ctx.restore();
+  }
+
+  private dibujarCebrasYZonasRojas(
+    ctx: CanvasRenderingContext2D,
+    franjasVerticales: Punto2D[][],
+    franjasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number,
+    colorRojoRelleno: string,
+    colorRojoBorde: string
+  ): void {
+    if (!medidas) return;
+
+    ctx.save();
+
+    const grosorBandaPx = Math.max(2, 0.34 * escalaPxPorMetro);
+    const pasoBanda = 0.92;
+
+    // 1. Pasos cebra curvos en vías verticales y ramales (siguiendo el contorno exterior del óvalo)
+    for (const franja of franjasVerticales) {
+      if (franja.length < 4) continue;
+      const xs = franja.map((p) => p.x);
+      const minX = Math.min(...xs) + 0.35;
+      const maxX = Math.max(...xs) - 0.35;
+
+      for (const signoY of [1, -1]) {
+        for (let x = minX; x <= maxX; x += pasoBanda) {
+          const normX = Math.max(-0.98, Math.min(0.98, x / medidas.rxExt));
+          const yElipse =
+            signoY * medidas.ryExt * Math.sqrt(Math.max(0, 1 - normX * normX));
+          const yCentroBanda = yElipse + signoY * 0.85;
+
+          const pTop = aPantalla({ x, y: yCentroBanda + 0.52 });
+          const pBot = aPantalla({ x, y: yCentroBanda - 0.52 });
+          const altoPx = Math.max(4, Math.abs(pBot.y - pTop.y));
+
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+          ctx.fillRect(pTop.x - grosorBandaPx / 2, pTop.y, grosorBandaPx, altoPx);
+        }
+      }
+    }
+
+    // 2. Pasos cebra curvos en vías horizontales + zonas rojas en los bordes laterales (no al centro)
+    for (const franja of franjasHorizontales) {
+      if (franja.length < 4) continue;
+      const xs = franja.map((p) => p.x);
+      const ys = franja.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys) + 0.35;
+      const maxY = Math.max(...ys) - 0.35;
+      const yBordeSup = Math.max(...ys);
+      const yBordeInf = Math.min(...ys);
+
+      for (const signoX of [1, -1]) {
+        for (let y = minY; y <= maxY; y += pasoBanda) {
+          const normY = Math.max(-0.98, Math.min(0.98, y / medidas.ryExt));
+          const xElipse =
+            signoX * medidas.rxExt * Math.sqrt(Math.max(0, 1 - normY * normY));
+          const xCentroBanda = xElipse + signoX * 0.85;
+
+          const pLeft = aPantalla({ x: xCentroBanda - 0.52, y });
+          const pRight = aPantalla({ x: xCentroBanda + 0.52, y });
+          const anchoPx = Math.max(4, Math.abs(pRight.x - pLeft.x));
+
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+          ctx.fillRect(pLeft.x, pLeft.y - grosorBandaPx / 2, anchoPx, grosorBandaPx);
+        }
+
+        // Franja roja de canalización en el borde exterior del acceso (nunca en el centro del paso cebra)
+        const xRef =
+          signoX > 0
+            ? Math.min(maxX - 1.5, medidas.rxExt + 2.4)
+            : Math.max(minX + 1.5, -medidas.rxExt - 2.4);
+
+        for (const yBorde of [yBordeSup, yBordeInf]) {
+          const p1 = aPantalla({ x: xRef - 1.1, y: yBorde });
+          const p2 = aPantalla({ x: xRef + 1.1, y: yBorde });
+          const anchoRojoPx = Math.max(6, Math.abs(p2.x - p1.x));
+          const altoRojoPx = Math.max(3, 0.45 * escalaPxPorMetro);
+
+          ctx.fillStyle = colorRojoRelleno;
+          ctx.strokeStyle = colorRojoBorde;
+          ctx.lineWidth = 1;
+          ctx.fillRect(p1.x, p1.y - altoRojoPx * 0.5, anchoRojoPx, altoRojoPx);
+          ctx.strokeRect(p1.x, p1.y - altoRojoPx * 0.5, anchoRojoPx, altoRojoPx);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+  
+  private dibujarBordesFranjaVerticalSinCorteOvalo(
     ctx: CanvasRenderingContext2D,
     franja: Punto2D[],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
     aPantalla: (pt: Punto2D) => Punto2D,
     colorBorde: string
   ): void {
@@ -388,31 +538,55 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
 
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: minX, y: minY },
-        { x: minX, y: maxY }
-      ],
-      aPantalla,
-      colorBorde,
-      1.1
-    );
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: maxX, y: minY },
-        { x: maxX, y: maxY }
-      ],
-      aPantalla,
-      colorBorde,
-      1.1
-    );
+    for (const xBorde of [minX, maxX]) {
+      if (!medidas) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: xBorde, y: minY },
+            { x: xBorde, y: maxY }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+        continue;
+      }
+
+      const normX = Math.min(0.98, xBorde / medidas.rxExt);
+      const yInterseccion = medidas.ryExt * Math.sqrt(Math.max(0, 1 - normX * normX));
+
+      if (minY < -yInterseccion) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: xBorde, y: minY },
+            { x: xBorde, y: -yInterseccion }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+      }
+      if (maxY > yInterseccion) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: xBorde, y: yInterseccion },
+            { x: xBorde, y: maxY }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+      }
+    }
   }
 
-  private dibujarBordesFranjaHorizontal(
+  private dibujarBordesFranjaHorizontalSinCorteOvalo(
     ctx: CanvasRenderingContext2D,
     franja: Punto2D[],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
     aPantalla: (pt: Punto2D) => Punto2D,
     colorBorde: string
   ): void {
@@ -424,48 +598,137 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
 
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: minX, y: minY },
-        { x: maxX, y: minY }
-      ],
-      aPantalla,
-      colorBorde,
-      1.1
-    );
-    this.dibujarPolilinea(
-      ctx,
-      [
-        { x: minX, y: maxY },
-        { x: maxX, y: maxY }
-      ],
-      aPantalla,
-      colorBorde,
-      1.1
-    );
+    for (const yBorde of [minY, maxY]) {
+      if (!medidas) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: minX, y: yBorde },
+            { x: maxX, y: yBorde }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+        continue;
+      }
+
+      const normY = Math.min(0.98, yBorde / medidas.ryExt);
+      const xInterseccion = medidas.rxExt * Math.sqrt(Math.max(0, 1 - normY * normY));
+
+      if (minX < -xInterseccion) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: minX, y: yBorde },
+            { x: -xInterseccion, y: yBorde }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+      }
+      if (maxX > xInterseccion) {
+        this.dibujarPolilinea(
+          ctx,
+          [
+            { x: xInterseccion, y: yBorde },
+            { x: maxX, y: yBorde }
+          ],
+          aPantalla,
+          colorBorde,
+          1.2
+        );
+      }
+    }
   }
 
-  private dibujarBordesContinuosOvalo(
+  private dibujarBordesContinuosOvaloConUniones(
     ctx: CanvasRenderingContext2D,
     franjaAnillo: Punto2D[],
     geom: ResultadoGeometriaCurva,
+    franjasVerticales: Punto2D[][],
+    franjasHorizontales: Punto2D[][],
     aPantalla: (pt: Punto2D) => Punto2D,
     colorBorde: string
   ): void {
     const medidas = this.obtenerMedidasAnilloOvalo(franjaAnillo, geom);
     if (!medidas) return;
 
-    const pasos = 140;
-    const ext: Punto2D[] = [];
-    const intr: Punto2D[] = [];
-    for (let i = 0; i <= pasos; i++) {
-      const ang = (i / pasos) * Math.PI * 2;
-      ext.push({ x: medidas.rxExt * Math.cos(ang), y: medidas.ryExt * Math.sin(ang) });
-      intr.push({ x: medidas.rxInt * Math.cos(ang), y: medidas.ryInt * Math.sin(ang) });
+    const huecos: { inicio: number; fin: number }[] = [];
+
+    for (const fV of franjasVerticales) {
+      if (fV.length < 4) continue;
+      const xs = fV.map((p) => p.x);
+      const x1 = Math.max(-medidas.rxExt * 0.95, Math.min(medidas.rxExt * 0.95, Math.min(...xs)));
+      const x2 = Math.max(-medidas.rxExt * 0.95, Math.min(medidas.rxExt * 0.95, Math.max(...xs)));
+
+      const ySup1 = medidas.ryExt * Math.sqrt(Math.max(0, 1 - (x1 / medidas.rxExt) ** 2));
+      const ySup2 = medidas.ryExt * Math.sqrt(Math.max(0, 1 - (x2 / medidas.rxExt) ** 2));
+      const aSup1 = Math.atan2(ySup1, x1);
+      const aSup2 = Math.atan2(ySup2, x2);
+      huecos.push({ inicio: Math.min(aSup1, aSup2), fin: Math.max(aSup1, aSup2) });
+
+      const yInf1 = -ySup1;
+      const yInf2 = -ySup2;
+      const aInf1 = Math.atan2(yInf1, x1);
+      const aInf2 = Math.atan2(yInf2, x2);
+      huecos.push({ inicio: Math.min(aInf1, aInf2), fin: Math.max(aInf1, aInf2) });
     }
-    this.dibujarPolilinea(ctx, ext, aPantalla, colorBorde, 1.3);
-    this.dibujarPolilinea(ctx, intr, aPantalla, colorBorde, 1.3);
+
+    for (const fH of franjasHorizontales) {
+      if (fH.length < 4) continue;
+      const ys = fH.map((p) => p.y);
+      const y1 = Math.max(-medidas.ryExt * 0.95, Math.min(medidas.ryExt * 0.95, Math.min(...ys)));
+      const y2 = Math.max(-medidas.ryExt * 0.95, Math.min(medidas.ryExt * 0.95, Math.max(...ys)));
+
+      const xDer1 = medidas.rxExt * Math.sqrt(Math.max(0, 1 - (y1 / medidas.ryExt) ** 2));
+      const xDer2 = medidas.rxExt * Math.sqrt(Math.max(0, 1 - (y2 / medidas.ryExt) ** 2));
+      const aDer1 = Math.atan2(y1, xDer1);
+      const aDer2 = Math.atan2(y2, xDer2);
+      huecos.push({ inicio: Math.min(aDer1, aDer2), fin: Math.max(aDer1, aDer2) });
+
+      const xIzq1 = -xDer1;
+      const xIzq2 = -xDer2;
+      const aIzq1 = Math.atan2(y1, xIzq1);
+      const aIzq2 = Math.atan2(y2, xIzq2);
+      huecos.push({ inicio: Math.min(aIzq1, aIzq2), fin: Math.max(aIzq1, aIzq2) });
+    }
+
+    const estaEnHueco = (ang: number): boolean => {
+      return huecos.some((h) => ang >= h.inicio && ang <= h.fin);
+    };
+
+    const pasos = 240;
+    let segmentoExt: Punto2D[] = [];
+    const intr: Punto2D[] = [];
+
+    for (let i = 0; i <= pasos; i++) {
+      const rawAng = (i / pasos) * Math.PI * 2;
+      const angSigned = rawAng > Math.PI ? rawAng - Math.PI * 2 : rawAng;
+      const ptExt = {
+        x: medidas.rxExt * Math.cos(rawAng),
+        y: medidas.ryExt * Math.sin(rawAng)
+      };
+      intr.push({
+        x: medidas.rxInt * Math.cos(rawAng),
+        y: medidas.ryInt * Math.sin(rawAng)
+      });
+
+      if (!estaEnHueco(angSigned)) {
+        segmentoExt.push(ptExt);
+      } else if (segmentoExt.length >= 2) {
+        this.dibujarPolilinea(ctx, segmentoExt, aPantalla, colorBorde, 1.35);
+        segmentoExt = [];
+      } else {
+        segmentoExt = [];
+      }
+    }
+
+    if (segmentoExt.length >= 2) {
+      this.dibujarPolilinea(ctx, segmentoExt, aPantalla, colorBorde, 1.35);
+    }
+    this.dibujarPolilinea(ctx, intr, aPantalla, colorBorde, 1.35);
   }
 
   private obtenerMedidasAnilloOvalo(
@@ -888,68 +1151,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.setLineDash([8, 7]);
     this.dibujarPolilinea(ctx, carrilInterno, aPantalla, color, 1.4);
     this.dibujarPolilinea(ctx, carrilExterno, aPantalla, color, 1.4);
-    ctx.restore();
-  }
-
-  private dibujarPasosCebra(
-    ctx: CanvasRenderingContext2D,
-    franjasVerticales: Punto2D[][],
-    franjasHorizontales: Punto2D[][],
-    aPantalla: (pt: Punto2D) => Punto2D,
-    escalaPxPorMetro: number
-  ): void {
-    ctx.save();
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-
-    const grosorBandaPx = Math.max(2, 0.35 * escalaPxPorMetro);
-    const pasoBanda = Math.max(0.85, 0.9);
-
-    // 1. Pasos cebras en franjas verticales y ramales (borde superior e inferior del óvalo)
-    for (const franja of franjasVerticales) {
-      if (franja.length < 4) continue;
-      const xs = franja.map((p) => p.x);
-      const ys = franja.map((p) => p.y);
-      const minX = Math.min(...xs) + 0.35;
-      const maxX = Math.max(...xs) - 0.35;
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
-
-      const yCruceSup = Math.min(maxY - 1.2, maxY * 0.62);
-      const yCruceInf = Math.max(minY + 1.2, minY * 0.62);
-
-      for (const yLinea of [yCruceSup, yCruceInf]) {
-        for (let x = minX; x <= maxX; x += pasoBanda) {
-          const pTop = aPantalla({ x, y: yLinea + 0.55 });
-          const pBot = aPantalla({ x, y: yLinea - 0.55 });
-          const altoPx = Math.max(4, Math.abs(pBot.y - pTop.y));
-          ctx.fillRect(pTop.x - grosorBandaPx / 2, pTop.y, grosorBandaPx, altoPx);
-        }
-      }
-    }
-
-    // 2. Pasos cebras en franjas horizontales (borde izquierdo y derecho del óvalo)
-    for (const franja of franjasHorizontales) {
-      if (franja.length < 4) continue;
-      const xs = franja.map((p) => p.x);
-      const ys = franja.map((p) => p.y);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const minY = Math.min(...ys) + 0.35;
-      const maxY = Math.max(...ys) - 0.35;
-
-      const xCruceDer = Math.min(maxX - 1.2, maxX * 0.62);
-      const xCruceIzq = Math.max(minX + 1.2, minX * 0.62);
-
-      for (const xLinea of [xCruceIzq, xCruceDer]) {
-        for (let y = minY; y <= maxY; y += pasoBanda) {
-          const pLeft = aPantalla({ x: xLinea - 0.55, y });
-          const pRight = aPantalla({ x: xLinea + 0.55, y });
-          const anchoPx = Math.max(4, Math.abs(pRight.x - pLeft.x));
-          ctx.fillRect(pLeft.x, pLeft.y - grosorBandaPx / 2, anchoPx, grosorBandaPx);
-        }
-      }
-    }
-
     ctx.restore();
   }
 }

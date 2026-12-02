@@ -13,6 +13,7 @@ import { PanelParametrosCurva } from '../../../../components/panel-parametros-cu
 import { LienzoSimulacion } from '../../../../components/lienzo-simulacion/lienzo-simulacion/lienzo-simulacion';
 import { ServicioGeometriaCurva } from '../../../../core/services/geometria/servicio-geometria-curva';
 import { ServicioCinematicaVehiculo } from '../../../../core/services/cinematica/servicio-cinematica-vehiculo';
+
 import { EspecificacionVehiculo, IdVehiculo } from '../../../../core/modelos/modelo-vehiculos';
 import { CATALOGO_VEHICULOS } from '../../../../core/datos/catalogo-vehiculos';
 import {
@@ -30,6 +31,7 @@ import {
   SemaforoInterseccion,
   VehiculoEnEscena
 } from '../../../../core/modelos/modelo-simulacion';
+import { ServicioAudioCiudad } from '../../../../core/services/SonidoCiudad/servicio-audio-ciudad';
 
 interface EstadoActorInterno {
   idInstancia: string;
@@ -57,8 +59,7 @@ interface EstadoActorEvaluado {
 /**
  * Si es true, también circulan vehículos por las vías rectas que pasan por debajo del óvalo
  * (norte-a-sur y sur-a-norte). Esos vehículos se ocultan al cruzar bajo el tablero del óvalo
- * y reaparecen en el centro, por eso está desactivado: todos entran por una vía de entrada
- * y salen por la vía de salida correspondiente.
+ * y reaparecen al salir por el otro lado.
  */
 const PERMITIR_PASO_INFERIOR: boolean = true;
 
@@ -104,6 +105,7 @@ export class PaginaSimulacion implements OnDestroy {
   private readonly platformId = inject(PLATFORM_ID);
   private readonly servicioGeometria = inject(ServicioGeometriaCurva);
   private readonly servicioCinematica = inject(ServicioCinematicaVehiculo);
+  private readonly servicioAudio = inject(ServicioAudioCiudad);
 
   public readonly listaVehiculos = signal<EspecificacionVehiculo[]>(
     CATALOGO_VEHICULOS.map((v) => ({ ...v }))
@@ -172,13 +174,14 @@ export class PaginaSimulacion implements OnDestroy {
     this.servicioGeometria.calcularGeometria(this.parametrosCurva())
   );
 
+
   /**
    * Geometría de cada ruta y carril. Las rutas de entrada al óvalo se componen con su vía de
    * salida en UN solo recorrido continuo (entrada → óvalo → salida), así el vehículo nunca
    * salta de un punto a otro ni cambia de ruta a mitad de camino.
    * Se recalcula solo cuando cambian los parámetros de la curva (no en cada cuadro).
    */
-  private readonly mapaGeometrias = computed<Map<string, ResultadoGeometriaCurva>>(() => {
+  private readonly mapaGeometrias = computed(() => {
     const base = this.parametrosCurva();
     const carriles: NumeroCarril[] = [1, 2];
 
@@ -227,10 +230,12 @@ export class PaginaSimulacion implements OnDestroy {
     const fase = ((t % duracionCiclo) + duracionCiclo) % duracionCiclo;
 
     // Arriba (norte) y abajo (sur) siempre sincronizados:
+    // [0..6): verde | [6..8): amarillo | [8..16): rojo
     const estadoArribaAbajo: ColorSemaforo =
       fase < 6 ? 'verde' : fase < 8 ? 'amarillo' : 'rojo';
 
     // Laterales (este y oeste) sincronizados entre sí y opuestos a arriba/abajo:
+    // [0..8): rojo | [8..14): verde | [14..16): amarillo
     const estadoLaterales: ColorSemaforo =
       fase < 8 ? 'rojo' : fase < 14 ? 'verde' : 'amarillo';
 
@@ -351,8 +356,14 @@ export class PaginaSimulacion implements OnDestroy {
 
   constructor() {
     effect(() => {
+      const enFlujoAleatorio =
+        this.configuracionTrafico().modoTrafico === 'fluido-aleatorio';
       const activo =
         this.modoMovimiento() === 'automatico' && this.estaReproduciendo();
+      const audioActivo = activo && enFlujoAleatorio;
+
+      this.servicioAudio.actualizarEstado(audioActivo, this.velocidad());
+
       if (activo) {
         this.iniciarBucleAnimacion();
       } else {
@@ -458,12 +469,23 @@ export class PaginaSimulacion implements OnDestroy {
     this.velocidad.set(nuevaVelocidad);
   }
 
+  public alAlternarAudio(): void {
+    this.servicioAudio.alternarHabilitado();
+    const audioActivo =
+      this.modoMovimiento() === 'automatico' &&
+      this.estaReproduciendo() &&
+      this.configuracionTrafico().modoTrafico === 'fluido-aleatorio';
+    this.servicioAudio.actualizarEstado(audioActivo, this.velocidad());
+  }
+
   /**
-   * Convierte cualquier ruta elegida en su vía de entrada al óvalo: los vehículos siempre
-   * ingresan por una vía de entrada (y salen por la salida correspondiente).
+   * Convierte cualquier ruta elegida en su vía de entrada al óvalo (o vía recta si está habilitada).
    */
   private normalizarRutaIngresoDirecto(ruta: RutaOvalo): RutaOvalo {
     if (RUTAS_INGRESO_EXTREMOS.includes(ruta)) {
+      return ruta;
+    }
+    if (PERMITIR_PASO_INFERIOR && (ruta === 'norte-a-sur' || ruta === 'sur-a-norte')) {
       return ruta;
     }
     switch (ruta) {
@@ -562,16 +584,15 @@ export class PaginaSimulacion implements OnDestroy {
     config: ConfiguracionTrafico,
     rutaBase: RutaOvalo
   ): RutaOvalo {
-    const rutaDirectaBase = this.normalizarRutaIngresoDirecto(rutaBase);
-    if (config.modoTrafico === 'unico') {
-      return rutaDirectaBase;
+    const candidatas = RUTAS_INGRESO_OVALO.slice();
+    if (PERMITIR_PASO_INFERIOR && config.incluirViaRecta) {
+      candidatas.push('norte-a-sur', 'sur-a-norte');
     }
 
-    const candidatas = config.incluirViaRecta
-      ? RUTAS_INGRESO_EXTREMOS
-      : RUTAS_INGRESO_EXTREMOS.filter(
-          (r) => r !== 'norte-a-sur' && r !== 'sur-a-norte'
-        );
+    if (config.modoTrafico === 'unico') {
+      const rutaDirectaBase = this.normalizarRutaIngresoDirecto(rutaBase);
+      return candidatas.includes(rutaDirectaBase) ? rutaDirectaBase : candidatas[0];
+    }
 
     return candidatas[indice % candidatas.length];
   }
@@ -1004,18 +1025,23 @@ export class PaginaSimulacion implements OnDestroy {
         paso *= factorSeguimiento;
       }
 
+      if (
+        config.modoTrafico === 'fluido-aleatorio' &&
+        actor.idVehiculo === 'bus-urbano' &&
+        !detenidoPorSemaforo &&
+        paso > 0 &&
+        Math.random() < 0.004
+      ) {
+        this.servicioAudio.reproducirClaxonLeve();
+      }
+
       const siguienteProgreso = actor.progreso + paso;
 
       if (siguienteProgreso >= 1) {
-        // El recorrido (entrada → óvalo → salida) ya terminó en el extremo de la vía de salida.
-
-        // Un solo vehículo: se queda al final de la vía de salida.
         if (!flujoContinuo) {
           return { ...actor, progreso: 1, detenidoPorSemaforo: false };
         }
 
-        // Flujo continuo: el vehículo sale del mapa por la vía de salida y vuelve a entrar,
-        // más tarde, por el extremo de una vía de entrada (nunca aparece dentro del óvalo).
         return {
           ...actor,
           progreso: 0,

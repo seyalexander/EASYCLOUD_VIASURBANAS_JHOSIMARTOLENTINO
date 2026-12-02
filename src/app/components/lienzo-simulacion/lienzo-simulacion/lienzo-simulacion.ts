@@ -580,7 +580,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       return;
     }
 
-    // Franja única central entre ambas vías verticales (y centrada en X si solo hay una)
     const centroEntreViasX =
       viasVerticales.length >= 2
         ? (Math.min(...viasVerticales[0].map((p) => p.x)) +
@@ -591,7 +590,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const minY = Math.min(...todasLasY);
     const maxY = Math.max(...todasLasY);
 
-    // Un poco más notorios para que destaquen en el separador central
     const radioCopa = Math.max(3.6, 0.42 * escalaPxPorMetro);
 
     let idx = 0;
@@ -1292,6 +1290,102 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     ctx.restore();
   }
 
+  private esVehiculoTipoMicro(veh: EspecificacionVehiculo): boolean {
+    return veh.categoria === 'Bus' || veh.id === 'bus-urbano';
+  }
+
+  private debeMostrarNubeMicro(post: PosturaVehiculo): boolean {
+    const ciclo = (post.progreso * 3.5) % 1;
+    return ciclo < 0.48;
+  }
+
+  
+
+  private readonly frasesMicro: readonly string[] = [
+    '¡UPAO UPAO, SUBA SUBA!',
+    '¡Apéguese amiga, al fondo hay sitio!',
+    '¡Llévelo, llévelo, directo al centro!',
+    '¡Pasaje universitario, pase adelante!',
+    '¡Óvalo, óvalo, vaya avanzando!',
+    '¡Con sencillo nomás, jóvenes!',
+    '¡Baja en la esquina, señor!',
+    '¡UNT, Larco y centro, suba rápido!',
+    '¡Choro, choro, Agarrenlooo!'
+  ];
+
+  private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {
+    // Cambia cada ~35% del recorrido para que se lea tranquilo sin saltar a cada cuadro
+    const bloqueRecorrido = Math.floor(post.progreso * 2.8);
+    const hashId = veh.id
+      .split('')
+      .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const semilla = bloqueRecorrido + hashId;
+    return Math.abs(semilla) % this.frasesMicro.length;
+  }
+
+  private dibujarNubeMicroSiAplica(
+    ctx: CanvasRenderingContext2D,
+    veh: EspecificacionVehiculo,
+    post: PosturaVehiculo,
+    basePx: Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    if (!this.esVehiculoTipoMicro(veh) || !this.debeMostrarNubeMicro(post)) {
+      return;
+    }
+
+    const offsetArriba = Math.max(22, veh.anchoMetros * escalaPxPorMetro * 1.45);
+    const cx = basePx.x;
+    const cy = basePx.y - offsetArriba;
+
+    const texto = this.frasesMicro[this.obtenerIndiceFraseMicro(veh, post)];
+    ctx.save();
+    ctx.font = '600 10px Inter, system-ui, sans-serif';
+    const anchoTexto = ctx.measureText(texto).width;
+    const padX = 9;
+    const anchoPill = Math.max(122, anchoTexto + padX * 2);
+    const altoPill = 20;
+    const radio = altoPill * 0.5;
+    const x0 = cx - anchoPill * 0.5;
+    const y0 = cy - altoPill * 0.5;
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+
+    // Cápsula oscura alineada al plano técnico
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.lineWidth = 1.15;
+
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, anchoPill, altoPill, radio);
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.stroke();
+
+    // Puntero sutil hacia el vehículo
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, y0 + altoPill - 0.5);
+    ctx.lineTo(cx, y0 + altoPill + 4.5);
+    ctx.lineTo(cx + 4, y0 + altoPill - 0.5);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Texto en blanco nítido con acento ámbar suave
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(texto, cx, cy + 0.5);
+
+    ctx.restore();
+  }
+
   private dibujarVehiculoIndividual(
     ctx: CanvasRenderingContext2D,
     veh: EspecificacionVehiculo,
@@ -1357,6 +1451,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     );
 
     ctx.restore();
+
+    this.dibujarNubeMicroSiAplica(ctx, veh, post, ejeTraseroPx, escalaPxPorMetro);
   }
 
   private obtenerColorPorCategoria(veh: EspecificacionVehiculo): string {

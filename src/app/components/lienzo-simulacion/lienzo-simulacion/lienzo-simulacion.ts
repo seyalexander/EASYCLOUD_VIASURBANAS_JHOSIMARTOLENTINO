@@ -1668,13 +1668,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
 
     const anguloCanvas = -post.anguloCarroceriaRad;
 
-    ctx.save();
-    ctx.translate(ejeTraseroPx.x, ejeTraseroPx.y);
-    ctx.rotate(anguloCanvas);
-
-    const xInicioCarroceria = -vueloTraseroPx;
-    const yInicioCarroceria = -anchoPx / 2;
-
     let colorCarroceria = this.obtenerColorPorCategoria(veh);
     if (post.estadoHolgura === 'ajuste') {
       colorCarroceria = '#EE8600';
@@ -1682,44 +1675,226 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorCarroceria = '#F04C4D';
     }
 
-    ctx.fillStyle = colorCarroceria;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.8;
+    ctx.save();
+    ctx.translate(ejeTraseroPx.x, ejeTraseroPx.y);
+    ctx.rotate(anguloCanvas);
+
+    const x0 = -vueloTraseroPx;
+    const y0 = -anchoPx * 0.5;
+
+    // Sombra suave bajo el vehículo
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
     ctx.beginPath();
-    ctx.roundRect(xInicioCarroceria, yInicioCarroceria, largoPx, anchoPx, 4);
+    ctx.roundRect(x0 + 1.5, y0 + 2, largoPx, anchoPx, Math.min(5, anchoPx * 0.25));
     ctx.fill();
-    ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.fillRect(xInicioCarroceria + largoPx - 5, yInicioCarroceria + 2, 3.5, anchoPx - 4);
-
-    const largoRuedaPx = Math.max(5, 0.65 * escalaPxPorMetro);
-    const anchoRuedaPx = Math.max(2.5, 0.25 * escalaPxPorMetro);
-    const desplazamientoLateralRueda = anchoPx * 0.42;
+    // Ruedas traseras (fijas) y delanteras (con ángulo de giro)
+    const largoRuedaPx = Math.max(5, 0.68 * escalaPxPorMetro);
+    const anchoRuedaPx = Math.max(2.6, 0.28 * escalaPxPorMetro);
+    const offsetRuedaY = anchoPx * 0.46;
 
     const dibujarRueda = (rx: number, ry: number, anguloRuedaRad: number): void => {
       ctx.save();
       ctx.translate(rx, ry);
       ctx.rotate(-anguloRuedaRad);
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(-largoRuedaPx / 2, -anchoRuedaPx / 2, largoRuedaPx, anchoRuedaPx);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.roundRect(-largoRuedaPx * 0.5, -anchoRuedaPx * 0.5, largoRuedaPx, anchoRuedaPx, 1.2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     };
 
-    dibujarRueda(
-      distanciaEjesPx,
-      -desplazamientoLateralRueda,
-      post.anguloDireccionRuedasRad
-    );
-    dibujarRueda(
-      distanciaEjesPx,
-      desplazamientoLateralRueda,
-      post.anguloDireccionRuedasRad
-    );
+    // Eje trasero
+    dibujarRueda(0, -offsetRuedaY, 0);
+    dibujarRueda(0, offsetRuedaY, 0);
+
+    // Eje delantero (direccional)
+    dibujarRueda(distanciaEjesPx, -offsetRuedaY, post.anguloDireccionRuedasRad);
+    dibujarRueda(distanciaEjesPx, offsetRuedaY, post.anguloDireccionRuedasRad);
+
+    // Ejes extra para vehículos largos (camiones / articulados / buses)
+    if (largoPx > escalaPxPorMetro * 7.5) {
+      dibujarRueda(x0 + largoPx * 0.22, -offsetRuedaY, 0);
+      dibujarRueda(x0 + largoPx * 0.22, offsetRuedaY, 0);
+      dibujarRueda(x0 + largoPx * 0.78, -offsetRuedaY, 0);
+      dibujarRueda(x0 + largoPx * 0.78, offsetRuedaY, 0);
+    }
+
+    // Silueta según tipo de vehículo (frente apunta hacia +X local)
+    if (veh.categoria === 'Articulado' || veh.categoria === 'Camión Rígido') {
+      this.dibujarCamionCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+    } else if (this.esVehiculoTipoMicro(veh)) {
+      this.dibujarBusCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+    } else {
+      this.dibujarAutoCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+    }
 
     ctx.restore();
 
     this.dibujarNubeMicroSiAplica(ctx, veh, post, ejeTraseroPx, escalaPxPorMetro);
+  }
+
+  private dibujarAutoCenital(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    colorBase: string
+  ): void {
+    const radio = Math.min(7, ancho * 0.34, largo * 0.16);
+
+    // Carrocería principal
+    ctx.fillStyle = colorBase;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, largo, ancho, radio);
+    ctx.fill();
+    ctx.stroke();
+
+    // Líneas sutiles de capó y maletera
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0 + largo * 0.74, y0 + ancho * 0.24);
+    ctx.lineTo(x0 + largo * 0.92, y0 + ancho * 0.24);
+    ctx.moveTo(x0 + largo * 0.74, y0 + ancho * 0.76);
+    ctx.lineTo(x0 + largo * 0.92, y0 + ancho * 0.76);
+    ctx.stroke();
+
+    // Parabrisas delantero, luneta trasera y techo
+    const xParabrisas = x0 + largo * 0.56;
+    const anchoParabrisas = largo * 0.16;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.roundRect(xParabrisas, y0 + ancho * 0.16, anchoParabrisas, ancho * 0.68, 2.5);
+    ctx.fill();
+
+    const xLuneta = x0 + largo * 0.16;
+    const anchoLuneta = largo * 0.13;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(xLuneta, y0 + ancho * 0.18, anchoLuneta, ancho * 0.64, 2);
+    ctx.fill();
+
+    // Techo
+    const xTecho = xLuneta + anchoLuneta + 1.5;
+    const largoTecho = Math.max(4, xParabrisas - xTecho - 1.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(xTecho, y0 + ancho * 0.2, largoTecho, ancho * 0.6, 2.5);
+    ctx.fill();
+
+    // Faros delanteros y luces traseras
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(x0 + largo - 2.2, y0 + ancho * 0.14, 2.2, ancho * 0.22);
+    ctx.fillRect(x0 + largo - 2.2, y0 + ancho * 0.64, 2.2, ancho * 0.22);
+
+    ctx.fillStyle = '#f87171';
+    ctx.fillRect(x0, y0 + ancho * 0.16, 1.8, ancho * 0.2);
+    ctx.fillRect(x0, y0 + ancho * 0.64, 1.8, ancho * 0.2);
+  }
+
+  private dibujarBusCenital(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    colorBase: string
+  ): void {
+    const radio = Math.min(5, ancho * 0.22);
+
+    // Casco del bus/micro
+    ctx.fillStyle = colorBase;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, largo, ancho, radio);
+    ctx.fill();
+    ctx.stroke();
+
+    // Techo superior con franja central
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fillRect(x0 + largo * 0.14, y0 + ancho * 0.18, largo * 0.7, ancho * 0.64);
+
+    // Unidades de aire / escotillas en el techo
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fillRect(x0 + largo * 0.26, y0 + ancho * 0.3, largo * 0.16, ancho * 0.4);
+    ctx.fillRect(x0 + largo * 0.52, y0 + ancho * 0.3, largo * 0.16, ancho * 0.4);
+
+    // Parabrisas panorámico frontal
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillRect(x0 + largo - largo * 0.11, y0 + ancho * 0.14, largo * 0.08, ancho * 0.72);
+
+    // Faros frontales
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(x0 + largo - 2.2, y0 + ancho * 0.1, 2.2, ancho * 0.2);
+    ctx.fillRect(x0 + largo - 2.2, y0 + ancho * 0.7, 2.2, ancho * 0.2);
+  }
+
+  private dibujarCamionCenital(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    colorCabina: string
+  ): void {
+    const largoCabina = Math.max(10, largo * 0.26);
+    const separacion = Math.max(2, largo * 0.025);
+    const largoRemolque = Math.max(8, largo - largoCabina - separacion);
+
+    // Remolque / tolva / plataforma (parte trasera)
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, largoRemolque, ancho, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Nervaduras / refuerzos longitudinales en el remolque
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 4, y0 + ancho * 0.32);
+    ctx.lineTo(x0 + largoRemolque - 4, y0 + ancho * 0.32);
+    ctx.moveTo(x0 + 4, y0 + ancho * 0.68);
+    ctx.lineTo(x0 + largoRemolque - 4, y0 + ancho * 0.68);
+    ctx.stroke();
+
+    // Acople / quinta rueda
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(x0 + largoRemolque, y0 + ancho * 0.24, separacion, ancho * 0.52);
+
+    // Cabina tractora (parte delantera)
+    const xCab = x0 + largoRemolque + separacion;
+    ctx.fillStyle = colorCabina;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(xCab, y0 + ancho * 0.04, largoCabina, ancho * 0.92, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Parabrisas de la cabina
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(
+      xCab + largoCabina * 0.58,
+      y0 + ancho * 0.16,
+      largoCabina * 0.2,
+      ancho * 0.68
+    );
+
+    // Faros delanteros
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(xCab + largoCabina - 2, y0 + ancho * 0.12, 2, ancho * 0.2);
+    ctx.fillRect(xCab + largoCabina - 2, y0 + ancho * 0.68, 2, ancho * 0.2);
   }
 
   private obtenerColorPorCategoria(veh: EspecificacionVehiculo): string {

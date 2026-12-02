@@ -225,6 +225,16 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       colorBordeRojo
     );
 
+    // Flechas solo en las franjas de ingreso al óvalo (izq: recto, der: recto + derecha)
+    this.dibujarFlechasIngresoOvalo(
+      ctx,
+      ramalesLaterales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+
     const actores = this.vehiculosEnEscena();
     const catalogo = this.catalogoVehiculos();
     const rutasPasoInferior = new Set([
@@ -310,6 +320,202 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
+  }
+
+  private dibujarFlechasIngresoOvalo(
+    ctx: CanvasRenderingContext2D,
+    ramalesVerticales: Punto2D[][],
+    franjasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    escalaPxPorMetro: number
+  ): void {
+    if (!medidas) return;
+
+    const tamanoFlechaPx = Math.max(9, Math.min(20, 1.55 * escalaPxPorMetro));
+
+    // En franjas verticales:
+    // - xCarril1 es el carril izquierdo en pantalla (x menor)
+    // - xCarril2 es el carril derecho en pantalla (x mayor)
+    //
+    // Si el vehículo baja (y > 0 hacia y = 0, avance -Y):
+    //   su izquierda es xCarril1 (recto) y su derecha es xCarril2 (recto-derecha).
+    // Si el vehículo sube (y < 0 hacia y = 0, avance +Y):
+    //   su izquierda es xCarril2 (recto) y su derecha es xCarril1 (recto-derecha).
+    for (const ramal of ramalesVerticales) {
+      if (ramal.length < 4) continue;
+      const xs = ramal.map((p) => p.x);
+      const ys = ramal.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const centroX = (minX + maxX) * 0.5;
+
+      const ancho = maxX - minX;
+      const xCarril1 = minX + ancho * 0.25;
+      const xCarril2 = minX + ancho * 0.75;
+
+      // Ramal superior de INGRESO (x < 0, y > 0, baja hacia el óvalo)
+      if (centroX < 0 && maxY > medidas.ryExt + 3.5) {
+        const yFlecha = Math.min(maxY - 2.8, medidas.ryExt + 4.4);
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xCarril1, y: yFlecha }),
+          -Math.PI / 2,
+          'recto',
+          tamanoFlechaPx
+        );
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xCarril2, y: yFlecha }),
+          -Math.PI / 2,
+          'recto-derecha',
+          tamanoFlechaPx
+        );
+      }
+
+      // Ramal inferior de INGRESO (x > 0, y < 0, sube hacia el óvalo)
+      if (centroX > 0 && minY < -medidas.ryExt - 3.5) {
+        const yFlecha = Math.max(minY + 2.8, -medidas.ryExt - 4.4);
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xCarril2, y: yFlecha }),
+          Math.PI / 2,
+          'recto',
+          tamanoFlechaPx
+        );
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xCarril1, y: yFlecha }),
+          Math.PI / 2,
+          'recto-derecha',
+          tamanoFlechaPx
+        );
+      }
+    }
+
+    // En franjas horizontales:
+    // - yCarril2 es el carril superior en pantalla (y mayor)
+    // - yCarril1 es el carril inferior en pantalla (y menor)
+    //
+    // Si va hacia +X (izquierda -> derecha):
+    //   izquierda del conductor es yCarril2 (recto), derecha es yCarril1 (recto-derecha).
+    // Si va hacia -X (derecha -> izquierda):
+    //   izquierda del conductor es yCarril1 (recto), derecha es yCarril2 (recto-derecha).
+    for (const viaX of franjasHorizontales) {
+      if (viaX.length < 4) continue;
+      const xs = viaX.map((p) => p.x);
+      const ys = viaX.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const centroY = (minY + maxY) * 0.5;
+
+      const alto = maxY - minY;
+      const yCarril1 = minY + alto * 0.25;
+      const yCarril2 = minY + alto * 0.75;
+
+      // Ingreso desde la izquierda hacia el óvalo (y < 0, avanza +X)
+      if (centroY < 0 && minX < -medidas.rxExt - 3.5) {
+        const xFlecha = Math.max(minX + 2.8, -medidas.rxExt - 4.4);
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xFlecha, y: yCarril2 }),
+          0,
+          'recto',
+          tamanoFlechaPx
+        );
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xFlecha, y: yCarril1 }),
+          0,
+          'recto-derecha',
+          tamanoFlechaPx
+        );
+      }
+
+      // Ingreso desde la derecha hacia el óvalo (y > 0, avanza -X)
+      if (centroY > 0 && maxX > medidas.rxExt + 3.5) {
+        const xFlecha = Math.min(maxX - 2.8, medidas.rxExt + 4.4);
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xFlecha, y: yCarril1 }),
+          Math.PI,
+          'recto',
+          tamanoFlechaPx
+        );
+        this.dibujarFlechaCarril(
+          ctx,
+          aPantalla({ x: xFlecha, y: yCarril2 }),
+          Math.PI,
+          'recto-derecha',
+          tamanoFlechaPx
+        );
+      }
+    }
+  }
+
+  private dibujarFlechaCarril(
+    ctx: CanvasRenderingContext2D,
+    centroPx: Punto2D,
+    anguloMundoRad: number,
+    tipo: 'recto' | 'recto-derecha',
+    tamanoPx: number
+  ): void {
+    ctx.save();
+    ctx.translate(centroPx.x, centroPx.y);
+    // En el mundo: +X es avance adelante, +Y es izquierda del conductor, -Y es derecha del conductor.
+    // Como en canvas +Y apunta hacia abajo, el vector local (xMundo, yMundo) en canvas es (xMundo, -yMundo).
+    const anguloCanvas = Math.atan2(-Math.sin(anguloMundoRad), Math.cos(anguloMundoRad));
+    ctx.rotate(anguloCanvas);
+
+    const largo = tamanoPx;
+    const cabezaLargo = tamanoPx * 0.34;
+    const cabezaAncho = tamanoPx * 0.28;
+    const grosorAstil = Math.max(1.6, tamanoPx * 0.14);
+    const colorBlanco = 'rgba(248, 250, 252, 0.94)';
+
+    ctx.strokeStyle = colorBlanco;
+    ctx.fillStyle = colorBlanco;
+    ctx.lineWidth = grosorAstil;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Flecha principal recta hacia adelante (+X local)
+    ctx.beginPath();
+    ctx.moveTo(-largo * 0.5, 0);
+    ctx.lineTo(largo * 0.52 - cabezaLargo * 0.65, 0);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(largo * 0.52, 0);
+    ctx.lineTo(largo * 0.52 - cabezaLargo, -cabezaAncho);
+    ctx.lineTo(largo * 0.52 - cabezaLargo, cabezaAncho);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ramal de giro a la derecha del conductor (-Y mundo => +Y en canvas)
+    if (tipo === 'recto-derecha') {
+      const xBase = -largo * 0.05;
+      const yCurvaCanvas = largo * 0.42;
+      const xPunta = xBase + largo * 0.38;
+
+      ctx.beginPath();
+      ctx.moveTo(xBase, 0);
+      ctx.quadraticCurveTo(xBase + largo * 0.06, yCurvaCanvas, xPunta - cabezaLargo * 0.5, yCurvaCanvas);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(xPunta + cabezaLargo * 0.2, yCurvaCanvas);
+      ctx.lineTo(xPunta - cabezaLargo * 0.65, yCurvaCanvas - cabezaAncho * 0.85);
+      ctx.lineTo(xPunta - cabezaLargo * 0.65, yCurvaCanvas + cabezaAncho * 0.85);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   private dibujarCuadriculaPlano(
@@ -494,7 +700,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
     const grosorBandaPx = Math.max(2, 0.34 * escalaPxPorMetro);
     const pasoBanda = 0.92;
 
-    // 1. Pasos cebra curvos únicamente en ramales de entrada/salida al óvalo (no en vías centrales directas)
     for (const franja of franjasEntradaSalidaVerticales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);
@@ -518,7 +723,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges {
       }
     }
 
-    // 2. Pasos cebra curvos en vías horizontales + zonas rojas en los bordes laterales
     for (const franja of franjasHorizontales) {
       if (franja.length < 4) continue;
       const xs = franja.map((p) => p.x);

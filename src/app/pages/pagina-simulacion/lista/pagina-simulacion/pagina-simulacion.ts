@@ -226,11 +226,13 @@ export class PaginaSimulacion implements OnDestroy {
     const duracionCiclo = 16;
     const fase = ((t % duracionCiclo) + duracionCiclo) % duracionCiclo;
 
-    const estadoOvalo: ColorSemaforo =
-      fase < 7 ? 'verde' : fase < 9 ? 'amarillo' : 'rojo';
+    // Arriba (norte) y abajo (sur) siempre sincronizados:
+    const estadoArribaAbajo: ColorSemaforo =
+      fase < 6 ? 'verde' : fase < 8 ? 'amarillo' : 'rojo';
 
-    const estadoVertical: ColorSemaforo =
-      fase >= 9 && fase < 14.5 ? 'verde' : fase >= 14.5 ? 'amarillo' : 'rojo';
+    // Laterales (este y oeste) sincronizados entre sí y opuestos a arriba/abajo:
+    const estadoLaterales: ColorSemaforo =
+      fase < 8 ? 'rojo' : fase < 14 ? 'verde' : 'amarillo';
 
     const rx = base.semiejeXMetros;
     const ry = base.semiejeYMetros;
@@ -272,7 +274,7 @@ export class PaginaSimulacion implements OnDestroy {
         ruta: 'norte-a-ovalo',
         posicion: posNorte,
         progresoLineaDetencion: progNs,
-        estado: estadoOvalo
+        estado: estadoArribaAbajo
       },
       {
         id: 'sem-esquina-este',
@@ -280,7 +282,7 @@ export class PaginaSimulacion implements OnDestroy {
         ruta: 'este-a-ovalo',
         posicion: posEste,
         progresoLineaDetencion: 0.32,
-        estado: estadoOvalo
+        estado: estadoLaterales
       },
       {
         id: 'sem-esquina-sur',
@@ -288,7 +290,7 @@ export class PaginaSimulacion implements OnDestroy {
         ruta: 'sur-a-ovalo',
         posicion: posSur,
         progresoLineaDetencion: progSn,
-        estado: estadoVertical
+        estado: estadoArribaAbajo
       },
       {
         id: 'sem-esquina-oeste',
@@ -296,7 +298,7 @@ export class PaginaSimulacion implements OnDestroy {
         ruta: 'oeste-a-ovalo',
         posicion: posOeste,
         progresoLineaDetencion: 0.32,
-        estado: estadoVertical
+        estado: estadoLaterales
       }
     ];
   });

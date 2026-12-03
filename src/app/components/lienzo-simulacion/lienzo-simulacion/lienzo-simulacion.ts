@@ -5140,14 +5140,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
 
   private readonly frasesMicro: readonly string[] = [
     '¡UPAO UPAO, SUBA SUBA!',
-    '¡Apéguese amiga, al fondo hay sitio!',
-    '¡Choro, choro, Agarrenlooo!',
     '¡Pasaje universitario, pase adelante!',
-    '¡Óvalo, óvalo, vaya avanzando!',
-    '¡Con sencillo nomás, jóvenes!',
-    '¡Baja en la esquina, señor!',
-    '¡Denle asiento al ing. Jhosimar!',
-    '¡UNT, Larco y centro, suba rápido!'
+    '¡Óvalo, óvalo, vaya avanzando!'
   ];
 
   private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {

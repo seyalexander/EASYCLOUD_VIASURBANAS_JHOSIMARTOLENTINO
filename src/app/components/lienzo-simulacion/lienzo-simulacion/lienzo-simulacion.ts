@@ -501,6 +501,24 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       transformacion.escalaPxPorMetro
     );
 
+    // Marcas sobre el pavimento (siempre por debajo de los vehículos)
+    this.dibujarFlechasYNombresAvenidas(
+      ctx,
+      viasVerticales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+    this.dibujarMarcasViales(
+      ctx,
+      ramalesLaterales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+
     const actores = this.vehiculosEnEscena();
     const catalogo = this.catalogoVehiculos();
     const rutasVerticalesArribaAbajo = new Set(['sur-a-norte', 'norte-a-sur']);
@@ -514,12 +532,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     // 4. Vehículos en vías verticales (arriba <-> abajo): pasan por debajo del puente peatonal
     for (const actor of actores) {
       if (!rutasVerticalesArribaAbajo.has(actor.ruta)) continue;
-      if (
-        medidasOvalo &&
-        this.estaPuntoEnTableroOvalo(actor.postura.posicionEjeTrasero, medidasOvalo)
-      ) {
-        continue;
-      }
       const spec =
         catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculo();
       this.dibujarVehiculoConEfectos(
@@ -535,12 +547,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     // 4b. Vehículos en vías horizontales de paso inferior
     for (const actor of actores) {
       if (!rutasPasoInferior.has(actor.ruta) || rutasVerticalesArribaAbajo.has(actor.ruta)) {
-        continue;
-      }
-      if (
-        medidasOvalo &&
-        this.estaPuntoEnTableroOvalo(actor.postura.posicionEjeTrasero, medidasOvalo)
-      ) {
         continue;
       }
       const spec =
@@ -622,14 +628,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       transformacion.escalaPxPorMetro
     );
     this.dibujarPostesAnillo(ctx, medidasOvalo, aPantalla, transformacion.escalaPxPorMetro);
-    this.dibujarMarcasViales(
-      ctx,
-      ramalesLaterales,
-      viasHorizontales,
-      medidasOvalo,
-      aPantalla,
-      transformacion.escalaPxPorMetro
-    );
 
     // 6. Vehículos sobre el óvalo o ramales
     if (actores.length > 0) {
@@ -1798,24 +1796,154 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     ctx.restore();
   }
 
-  /** Texto pintado sobre el pavimento, legible para el conductor que avanza en esa dirección. */
-  private dibujarTextoVial(
+  /**
+   * Texto con el nombre de la avenida pintado sobre el carril exterior, siguiendo la dirección de la vía.
+   * Se ajusta solo al largo disponible: una línea si cabe, o dos líneas ("AV." / nombre) si no.
+   */
+  private dibujarNombreAvenida(
     ctx: CanvasRenderingContext2D,
-    texto: string,
+    nombre: string,
     centroPx: Punto2D,
-    anguloMundoRad: number,
+    vertical: boolean,
+    largoDisponiblePx: number,
     e: number
   ): void {
-    const anguloCanvas = Math.atan2(-Math.sin(anguloMundoRad), Math.cos(anguloMundoRad));
     ctx.save();
     ctx.translate(centroPx.x, centroPx.y);
-    ctx.rotate(anguloCanvas + Math.PI / 2);
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-    ctx.font = `800 ${Math.max(7, 0.95 * e)}px Inter, sans-serif`;
+    if (vertical) {
+      ctx.rotate(-Math.PI / 2);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(texto, 0, 0);
+    ctx.font = '800 10px Inter, sans-serif';
+
+    const ajuste = (texto: string): number => {
+      const ancho = ctx.measureText(texto).width;
+      return ancho > 0 ? (10 * largoDisponiblePx) / ancho : 8;
+    };
+
+    const tope = Math.max(5, 0.95 * e + 1);
+    let lineas = [nombre];
+    let fuente = Math.min(ajuste(nombre), tope);
+    if (fuente < 6) {
+      const partido = nombre.split(' ');
+      const primera = partido.shift() ?? '';
+      lineas = [primera, partido.join(' ')];
+      fuente = Math.min(Math.min(...lineas.map((l) => ajuste(l))), tope);
+    }
+    fuente = Math.max(5, fuente);
+
+    ctx.font = `800 ${fuente}px Inter, sans-serif`;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
+    const alto = fuente * 1.15;
+    lineas.forEach((l, i) => {
+      ctx.fillText(l, 0, (i - (lineas.length - 1) / 2) * alto);
+    });
     ctx.restore();
+  }
+
+  /**
+   * Flechas direccionales y nombre de las avenidas sobre el pavimento. Se dibuja ANTES de los vehículos
+   * para que los autos pasen siempre por encima de las marcas.
+   *  · Vías verticales centrales  → AV. METROPOLITANA II
+   *  · Vías horizontales (cruce)  → AV. METROPOLITANA I
+   */
+  private dibujarFlechasYNombresAvenidas(
+    ctx: CanvasRenderingContext2D,
+    viasVerticales: Punto2D[][],
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    const tamFlecha = Math.max(9, Math.min(20, 1.55 * e));
+
+    // ---------------- Vías centrales: AV. METROPOLITANA II ----------------
+    const limites = viasVerticales
+      .map((via) => {
+        const xs = via.map((p) => p.x);
+        return { min: Math.min(...xs), max: Math.max(...xs) };
+      })
+      .sort((a, b) => a.min + a.max - (b.min + b.max));
+
+    if (limites.length >= 2) {
+      const todasY = viasVerticales.flatMap((v) => v.map((p) => p.y));
+      const minY = Math.min(...todasY);
+      const maxY = Math.max(...todasY);
+      const limitePuenteY = 3.4;
+
+      const tramos: [number, number][] = [];
+      if (medidas) {
+        if (-medidas.ryExt - 0.05 > minY + 0.2) tramos.push([minY + 0.05, -medidas.ryExt - 0.05]);
+        if (-limitePuenteY > -medidas.ryInt + 0.2) tramos.push([-medidas.ryInt + 0.05, -limitePuenteY]);
+        if (medidas.ryInt - 0.05 > limitePuenteY + 0.2) tramos.push([limitePuenteY, medidas.ryInt - 0.05]);
+        if (maxY - 0.05 > medidas.ryExt + 0.2) tramos.push([medidas.ryExt + 0.05, maxY - 0.05]);
+      } else {
+        tramos.push([minY + 0.05, -limitePuenteY], [limitePuenteY, maxY - 0.05]);
+      }
+
+      const calzadas = [
+        { l: limites[0], ang: -Math.PI / 2, exterior: 0.25 }, // baja (oeste)
+        { l: limites[1], ang: Math.PI / 2, exterior: 0.75 } // sube (este)
+      ];
+
+      for (const [yDesde, yHasta] of tramos) {
+        const largo = yHasta - yDesde;
+        if (largo < 9) continue;
+
+        for (const c of calzadas) {
+          const w = c.l.max - c.l.min;
+
+          const ysFlecha = largo >= 14 ? [yDesde + largo * 0.14, yDesde + largo * 0.86] : [yDesde + largo * 0.5];
+          for (const y of ysFlecha) {
+            for (const f of [0.25, 0.75]) {
+              this.dibujarFlechaCarril(ctx, aPantalla({ x: c.l.min + w * f, y }), c.ang, 'recto', tamFlecha);
+            }
+          }
+
+          if (largo >= 12) {
+            this.dibujarNombreAvenida(
+              ctx,
+              'AV. METROPOLITANA II',
+              aPantalla({ x: c.l.min + w * c.exterior, y: yDesde + largo * 0.5 }),
+              true,
+              largo * e * 0.58,
+              e
+            );
+          }
+        }
+      }
+    }
+
+    // ---------------- Vías horizontales: AV. METROPOLITANA I ----------------
+    if (medidas) {
+      for (const via of viasHorizontales) {
+        if (via.length < 4) continue;
+        const xs = via.map((p) => p.x);
+        const ys = via.map((p) => p.y);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        const yCarrilExterior = (minY + maxY) / 2 < 0 ? minY + (maxY - minY) * 0.25 : minY + (maxY - minY) * 0.75;
+
+        const brazos: [number, number][] = [
+          [minX, -(medidas.rxExt + 6)],
+          [medidas.rxExt + 6, maxX]
+        ];
+        for (const [a, b] of brazos) {
+          if (b - a < 8) continue;
+          this.dibujarNombreAvenida(
+            ctx,
+            'AV. METROPOLITANA I',
+            aPantalla({ x: (a + b) / 2, y: yCarrilExterior }),
+            false,
+            (b - a) * e * 0.85,
+            e
+          );
+        }
+      }
+    }
   }
 
   /** Líneas de pare en los accesos al óvalo (calzadas que ingresan). */
@@ -3165,6 +3293,24 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       ctx.strokeStyle = '#b45309';
       ctx.lineWidth = 0.85;
       ctx.stroke();
+
+      // Encendido nocturno: halo amplio y foco brillante (se dibuja después de oscurecer la escena)
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: pt.x,
+        y: pt.y,
+        r: radioHalo * 2.4,
+        color: '255, 220, 130',
+        a: 0.7
+      });
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: pt.x,
+        y: pt.y,
+        r: radioFoco * 1.8,
+        color: '255, 250, 210',
+        a: 1
+      });
     }
 
     const radioLuzCentral = Math.max(12, radioEstatuaPx * 2.5);
@@ -3439,21 +3585,84 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
         escalaPxPorMetro
       );
 
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
+      // Agua animada: ondas que nacen en la estatua, destellos que viajan y chorros del surtidor
+      const tAgua = performance.now() / 1000;
+      const maxRx = anchoAguaPx * 0.5;
+      const maxRy = altoAguaPx * 0.5;
+
+      ctx.save();
+      ctx.beginPath();
+      polPiletaAgua.forEach((q, i) => {
+        const pp = aPantalla(q);
+        if (i === 0) ctx.moveTo(pp.x, pp.y);
+        else ctx.lineTo(pp.x, pp.y);
+      });
+      ctx.closePath();
+      ctx.clip();
+
+      // brillo suave que respira
+      const brillo = 0.14 + 0.06 * Math.sin(tAgua * 1.4 + info.lado);
+      const gAgua = ctx.createRadialGradient(pEstatua.x, pEstatua.y, 0, pEstatua.x, pEstatua.y, Math.max(maxRx, maxRy));
+      gAgua.addColorStop(0, `rgba(186, 230, 253, ${brillo * 2})`);
+      gAgua.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = gAgua;
+      ctx.fillRect(pEstatua.x - maxRx, pEstatua.y - maxRy, maxRx * 2, maxRy * 2);
+
+      // ondas concéntricas que se expanden y se desvanecen
       ctx.lineWidth = Math.max(0.8, 0.06 * escalaPxPorMetro);
-      for (const factorOnda of [0.42, 0.65]) {
+      for (let k = 0; k < 4; k++) {
+        const fase = (tAgua * 0.28 + k / 4) % 1;
+        ctx.strokeStyle = `rgba(186, 230, 253, ${0.55 * (1 - fase)})`;
         ctx.beginPath();
-        ctx.ellipse(
-          pEstatua.x,
-          pEstatua.y,
-          anchoAguaPx * 0.45 * factorOnda,
-          altoAguaPx * 0.45 * factorOnda,
-          0,
-          0,
-          Math.PI * 2
-        );
+        ctx.ellipse(pEstatua.x, pEstatua.y, maxRx * fase, maxRy * fase, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
+
+      // destellos que recorren el agua
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 8; k++) {
+        const fase = (tAgua * 0.12 + k * 0.31) % 1;
+        const px0 = pEstatua.x + (fase - 0.5) * maxRx * 2.2;
+        const py0 = pEstatua.y + Math.sin(k * 2.3) * maxRy * 0.7 + Math.sin(tAgua * 1.6 + k) * 1.2;
+        ctx.strokeStyle = `rgba(224, 242, 254, ${0.3 + 0.25 * Math.sin(tAgua * 2 + k * 1.7)})`;
+        ctx.lineWidth = Math.max(0.8, 0.07 * escalaPxPorMetro);
+        ctx.beginPath();
+        ctx.moveTo(px0, py0);
+        ctx.lineTo(px0 + Math.max(3, anchoAguaPx * 0.07), py0 - 0.6);
+        ctx.stroke();
+      }
+
+      // chorros: gotas que salen del surtidor y caen hacia el borde
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2 + 0.3;
+        const fase = (tAgua * 0.9 + k * 0.173) % 1;
+        const alcance = fase * (0.75 - 0.35 * fase);
+        const gx = pEstatua.x + Math.cos(ang) * (radioPedestal + alcance * maxRx);
+        const gy = pEstatua.y + Math.sin(ang) * (radioPedestal + alcance * maxRy) - Math.sin(fase * Math.PI) * 0.8;
+        ctx.fillStyle = `rgba(240, 249, 255, ${0.85 * (1 - fase)})`;
+        ctx.beginPath();
+        ctx.arc(gx, gy, Math.max(0.9, 0.08 * escalaPxPorMetro) * (1 - fase * 0.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // De noche la pileta se ilumina desde abajo
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: pEstatua.x,
+        y: pEstatua.y,
+        r: Math.max(maxRx, maxRy) * 1.5,
+        color: '56, 189, 248',
+        a: 0.55
+      });
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: pEstatua.x,
+        y: pEstatua.y,
+        r: radioPedestal * 3,
+        color: '224, 242, 254',
+        a: 0.6
+      });
 
       ctx.beginPath();
       ctx.arc(pEstatua.x + 1.2, pEstatua.y + 1.5, radioPedestal * 1.08, 0, Math.PI * 2);
@@ -3918,35 +4127,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
         aPantalla,
         escalaPxPorMetro
       );
-    }
-
-    // 4. Flechas direccionales en cada carril y leyenda BUS en el carril exterior
-    if (limitesVias.length >= 2) {
-      const tamFlecha = Math.max(9, Math.min(20, 1.55 * escalaPxPorMetro));
-      const calzadas = [
-        { l: limitesVias[0], ang: -Math.PI / 2, exterior: 0.25 },
-        { l: limitesVias[1], ang: Math.PI / 2, exterior: 0.75 }
-      ];
-      for (const [yDesde, yHasta] of tramosVisiblesY) {
-        const largo = yHasta - yDesde;
-        if (largo < 9) continue;
-        const ysFlecha = largo > 22 ? [yDesde + largo * 0.3, yDesde + largo * 0.7] : [yDesde + largo * 0.5];
-        for (const c of calzadas) {
-          const w = c.l.max - c.l.min;
-          for (const y of ysFlecha) {
-            for (const f of [0.25, 0.75]) {
-              this.dibujarFlechaCarril(ctx, aPantalla({ x: c.l.min + w * f, y }), c.ang, 'recto', tamFlecha);
-            }
-          }
-          this.dibujarTextoVial(
-            ctx,
-            'BUS',
-            aPantalla({ x: c.l.min + w * c.exterior, y: yDesde + largo * 0.16 }),
-            c.ang,
-            escalaPxPorMetro
-          );
-        }
-      }
     }
 
     // 5. Rutas de peatones por las veredas de la franja central y por el cruce transversal
@@ -4763,15 +4943,6 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     };
   }
 
-  private estaPuntoEnTableroOvalo(
-    pt: Punto2D,
-    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number }
-  ): boolean {
-    const normExt = (pt.x / medidas.rxExt) ** 2 + (pt.y / medidas.ryExt) ** 2;
-    const normInt = (pt.x / medidas.rxInt) ** 2 + (pt.y / medidas.ryInt) ** 2;
-    return normExt <= 1.02 && normInt >= 0.96;
-  }
-
   private dibujarSemaforo(
     ctx: CanvasRenderingContext2D,
     sem: SemaforoInterseccion,
@@ -5140,8 +5311,14 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
 
   private readonly frasesMicro: readonly string[] = [
     '¡UPAO UPAO, SUBA SUBA!',
+    '¡Apéguese amiga, al fondo hay sitio!',
+    '¡Choro, choro, Agarrenlooo!',
     '¡Pasaje universitario, pase adelante!',
-    '¡Óvalo, óvalo, vaya avanzando!'
+    '¡Óvalo, óvalo, vaya avanzando!',
+    '¡Con sencillo nomás, jóvenes!',
+    '¡Baja en la esquina, señor!',
+    '¡Denle asiento al ing. Jhosimar!',
+    '¡UNT, Larco y centro, suba rápido!'
   ];
 
   private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {

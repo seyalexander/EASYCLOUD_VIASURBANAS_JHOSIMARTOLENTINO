@@ -8,7 +8,8 @@ import {
   SimpleChanges,
   ViewChild,
   inject,
-  input
+  input,
+  signal
 } from '@angular/core';
 import { Punto2D, ResultadoGeometriaCurva } from '../../../core/modelos/modelo-curva';
 import { EspecificacionVehiculo } from '../../../core/modelos/modelo-vehiculos';
@@ -25,6 +26,53 @@ interface CasaContinua {
   y1: number;
   frenteDesdeCalle: 'norte' | 'sur' | 'este' | 'oeste';
   varianteTamano: number;
+}
+
+interface LuzEscena {
+  tipo: 'punto' | 'haz' | 'rect';
+  x: number;
+  y: number;
+  r?: number;
+  w?: number;
+  h?: number;
+  ang?: number;
+  /** "r, g, b" */
+  color: string;
+  a: number;
+  /** Intensidad mínima de día (0..1); por defecto la luz solo se ve de noche */
+  minimo?: number;
+}
+
+interface EfectosVehiculo {
+  freno: boolean;
+  intermitenteIzq: boolean;
+  intermitenteDer: boolean;
+}
+
+interface CocheTren {
+  largoM: number;
+  tipo: 'locomotora' | 'pasajeros' | 'carga';
+  color: string;
+  acento: string;
+  contenedores: string[];
+}
+
+interface RutaPeaton {
+  pts: Punto2D[];
+  n: number;
+  v: number;
+}
+
+interface TramoVeredaLateral {
+  orient: 'v' | 'h';
+  a0: number;
+  a1: number;
+  c0: number;
+  c1: number;
+  cv0: number;
+  cv1: number;
+  signoVia: 1 | -1;
+  extremoAnillo: 'ini' | 'fin';
 }
 
 @Component({
@@ -54,10 +102,10 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
   private ultimoDibujoMs = 0;
   private limitesMundoX: { min: number; max: number } | null = null;
 
-  private readonly largoCocheTrenM = 18;
   private readonly huecoCocheTrenM = 0.7;
-  private readonly cantidadCochesTren = 4;
-  private readonly largoTotalTrenM = 4 * 18 + 3 * 0.7;
+  private largoTotalTrenM = 74.1;
+  private composicionTren: CocheTren[] = [];
+  private avisoTren = false;
 
   private readonly tren = {
     activo: false,
@@ -65,8 +113,60 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     xNarizM: 0,
     sentido: 1 as 1 | -1,
     velocidadMps: 20,
-    proximaSalidaMs: 0
+    proximaSalidaMs: 0,
+    finAvisoMs: 0
   };
+
+  // ---------- Ambiente, luces, peatones y efectos ----------
+  public readonly modoAmbiente = signal<'auto' | 'dia' | 'noche'>('auto');
+  public readonly estelasActivas = signal(false);
+  public readonly opcionesAmbiente: { id: 'auto' | 'dia' | 'noche'; etiqueta: string }[] = [
+    { id: 'auto', etiqueta: 'Ciclo auto' },
+    { id: 'dia', etiqueta: 'Día' },
+    { id: 'noche', etiqueta: 'Noche' }
+  ];
+
+  /** Duración de un ciclo completo día → atardecer → noche → amanecer */
+  private readonly duracionCicloMs = 150000;
+  /** Cada cuántos ms se redibuja el lienzo cuando la simulación no lo hace por su cuenta */
+  private readonly intervaloRedibujoMs = 33;
+
+  private readonly inicioCicloMs = performance.now();
+  private luzDia = 1;
+  private calidez = 0;
+  private lucesPendientes: LuzEscena[] = [];
+  private rutasPeatonales: RutaPeaton[] = [];
+  private rectsVias: { minX: number; maxX: number; minY: number; maxY: number }[] = [];
+  private readonly estelas = new Map<string, Punto2D[]>();
+  private readonly estadoMovimiento = new Map<
+    string,
+    { dist: number; t: number; v: number; frenoHasta: number }
+  >();
+
+  public cambiarAmbiente(modo: 'auto' | 'dia' | 'noche'): void {
+    this.modoAmbiente.set(modo);
+    this.dibujarEscena();
+  }
+
+  public alternarEstelas(): void {
+    this.estelasActivas.update((v) => !v);
+    this.estelas.clear();
+    this.dibujarEscena();
+  }
+
+  public claseBotonAmbiente(modo: 'auto' | 'dia' | 'noche'): string {
+    const base = 'px-3 py-1 rounded-full border text-xs font-semibold transition-colors';
+    return this.modoAmbiente() === modo
+      ? `${base} bg-[#005FAE] border-[#005FAE] text-white`
+      : `${base} bg-white border-slate-300 text-slate-600 hover:bg-slate-50`;
+  }
+
+  public claseBotonEstelas(): string {
+    const base = 'px-3 py-1 rounded-full border text-xs font-semibold transition-colors';
+    return this.estelasActivas()
+      ? `${base} bg-[#005FAE] border-[#005FAE] text-white`
+      : `${base} bg-white border-slate-300 text-slate-600 hover:bg-slate-50`;
+  }
 
   public ngAfterViewInit(): void {
     this.vistaLista = true;
@@ -94,6 +194,44 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     });
   }
 
+  /** Composición de coches (pasajeros o carga), colores y velocidad distintos en cada pasada. */
+  private generarComposicionTren(): void {
+    const coches: CocheTren[] = [];
+
+    if (Math.random() < 0.22) {
+      // Tren de carga: locomotora + vagones con contenedores
+      coches.push({ largoM: 16, tipo: 'locomotora', color: '#b45309', acento: '#fde047', contenedores: [] });
+      const colores = ['#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#64748b'];
+      const vagones = 7 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < vagones; i++) {
+        const cont: string[] = [];
+        if (Math.random() < 0.85) {
+          cont.push(colores[Math.floor(Math.random() * colores.length)]);
+          cont.push(colores[Math.floor(Math.random() * colores.length)]);
+        }
+        coches.push({ largoM: 13, tipo: 'carga', color: '#334155', acento: '#94a3b8', contenedores: cont });
+      }
+      this.tren.velocidadMps = 10 + Math.random() * 6;
+    } else {
+      const paletas = [
+        { color: '#f8fafc', acento: '#005FAE' },
+        { color: '#f1f5f9', acento: '#16a34a' },
+        { color: '#fef3c7', acento: '#d97706' },
+        { color: '#e2e8f0', acento: '#dc2626' }
+      ];
+      const pal = paletas[Math.floor(Math.random() * paletas.length)];
+      const n = 3 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < n; i++) {
+        coches.push({ largoM: 18, tipo: 'pasajeros', color: pal.color, acento: pal.acento, contenedores: [] });
+      }
+      this.tren.velocidadMps = 15 + Math.random() * 11;
+    }
+
+    this.composicionTren = coches;
+    this.largoTotalTrenM =
+      coches.reduce((suma, c) => suma + c.largoM, 0) + this.huecoCocheTrenM * (coches.length - 1);
+  }
+
   private readonly cuadroTren = (ahora: number): void => {
     if (this.destruido) {
       return;
@@ -108,6 +246,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     if (lim) {
       if (!t.activo) {
         if (ahora >= t.proximaSalidaMs) {
+          this.generarComposicionTren();
           t.activo = true;
           t.sentido = Math.random() < 0.5 ? 1 : -1;
           t.xNarizM = t.sentido === 1 ? lim.min - 1 : lim.max + 1;
@@ -118,19 +257,24 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
         const yaSalio = t.sentido === 1 ? colaM > lim.max + 1 : colaM < lim.min - 1;
         if (yaSalio) {
           t.activo = false;
+          t.finAvisoMs = ahora + 2500;
           t.proximaSalidaMs = ahora + 14000 + Math.random() * 12000;
-          this.dibujarEscena();
         }
       }
     }
 
-    // Se redibuja solo mientras el tren está en pantalla (y sin duplicar el cuadro de la simulación)
-    if (t.activo && ahora - this.ultimoDibujoMs > 12) {
+    // Señal de aviso: unos segundos antes de que llegue el tren, mientras pasa y un instante después
+    this.avisoTren =
+      t.activo || ahora < t.finAvisoMs || (lim !== null && t.proximaSalidaMs - ahora < 7000);
+
+    // Redibujo continuo (agua, peatones, ciclo día/noche, tren) sin duplicar el cuadro de la simulación
+    if (ahora - this.ultimoDibujoMs > this.intervaloRedibujoMs) {
       this.dibujarEscena();
     }
 
     this.rafTren = requestAnimationFrame(this.cuadroTren);
   };
+
 
   public ngOnChanges(_changes: SimpleChanges): void {
     if (this.vistaLista) {
@@ -172,6 +316,15 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     }
 
     this.ultimoDibujoMs = performance.now();
+    this.lucesPendientes = [];
+    this.rutasPeatonales = [];
+    this.calcularAmbiente(this.ultimoDibujoMs);
+    if (!this.estelasActivas() && this.estelas.size > 0) {
+      this.estelas.clear();
+    }
+    if (this.estadoMovimiento.size > 300) {
+      this.estadoMovimiento.clear();
+    }
 
     const anchoCanvas = canvas.width;
     const altoCanvas = canvas.height;
@@ -224,6 +377,13 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     const viasVerticales = geom.franjasViales.slice(0, 2);
     const viasHorizontales = geom.franjasViales.slice(2, 4);
     const ramalesLaterales = geom.franjasViales.slice(4, -1);
+    this.rectsVias = geom.franjasViales.slice(0, -1).map((f) => {
+      const xs = f.map((q) => q.x);
+      const ys = f.map((q) => q.y);
+      return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+    });
+    // Canal entre las dos vías horizontales: sin postes
+    this.rectsVias.push({ minX: -1000, maxX: 1000, minY: -3, maxY: 3 });
     const franjaAnillo =
       geom.franjasViales.length > 4
         ? geom.franjasViales[geom.franjasViales.length - 1]
@@ -362,8 +522,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       }
       const spec =
         catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculo();
-      this.dibujarVehiculoIndividual(
+      this.dibujarVehiculoConEfectos(
         ctx,
+        actor,
         spec,
         actor.postura,
         aPantalla,
@@ -384,8 +545,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       }
       const spec =
         catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculo();
-      this.dibujarVehiculoIndividual(
+      this.dibujarVehiculoConEfectos(
         ctx,
+        actor,
         spec,
         actor.postura,
         aPantalla,
@@ -450,29 +612,53 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       transformacion.escalaPxPorMetro
     );
 
+    // Mobiliario urbano, postes de alumbrado, señales y marcas viales
+    this.dibujarMobiliarioUrbano(
+      ctx,
+      ramalesLaterales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+    this.dibujarPostesAnillo(ctx, medidasOvalo, aPantalla, transformacion.escalaPxPorMetro);
+    this.dibujarMarcasViales(
+      ctx,
+      ramalesLaterales,
+      viasHorizontales,
+      medidasOvalo,
+      aPantalla,
+      transformacion.escalaPxPorMetro
+    );
+
     // 6. Vehículos sobre el óvalo o ramales
     if (actores.length > 0) {
       for (const actor of actores) {
         if (rutasPasoInferior.has(actor.ruta)) continue;
         const spec =
           catalogo.find((v) => v.id === actor.idVehiculo) ?? this.vehiculo();
-        this.dibujarVehiculoIndividual(
-          ctx,
-          spec,
-          actor.postura,
-          aPantalla,
-          transformacion.escalaPxPorMetro
-        );
+        this.dibujarVehiculoConEfectos(
+        ctx,
+        actor,
+        spec,
+        actor.postura,
+        aPantalla,
+        transformacion.escalaPxPorMetro
+      );
       }
     } else {
-      this.dibujarVehiculoIndividual(
+      this.dibujarVehiculoConEfectos(
         ctx,
+        null,
         this.vehiculo(),
         this.postura(),
         aPantalla,
         transformacion.escalaPxPorMetro
       );
     }
+
+    // 6a. Peatones (veredas y cruces)
+    this.dibujarPeatones(ctx, aPantalla, transformacion.escalaPxPorMetro);
 
     // 6b. Viaducto del tren (6 m sobre el óvalo) y tren que pasa de vez en cuando
     if (this.limitesMundoX) {
@@ -492,6 +678,10 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     for (const sem of this.semaforos()) {
       this.dibujarSemaforo(ctx, sem, aPantalla);
     }
+
+    // 8. Ambiente (día / atardecer / noche) y luces encendidas por encima
+    this.aplicarAmbiente(ctx, anchoCanvas, altoCanvas);
+    this.dibujarLucesPendientes(ctx);
   }
 
   /**
@@ -616,6 +806,96 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       ctx.lineTo(agua.x + agua.w, agua.y + agua.h);
       ctx.stroke();
 
+      // 6. Patos que nadan con la corriente
+      const Lc = xb - xa;
+      const patos = [
+        { y: -1.9, v: 0.42, f: 0, c: '#f8fafc' },
+        { y: 1.85, v: 0.33, f: 11, c: '#d6c7a1' },
+        { y: -0.5, v: 0.5, f: 23, c: '#f8fafc' }
+      ];
+      patos.forEach((pa, k) => {
+        const xm = xa + (((ahora / 1000) * pa.v + pa.f) % Lc);
+        const ym = (yIni + yFin) / 2 + pa.y + Math.sin(ahora / 900 + k * 2) * 0.12;
+        const p = aPantalla({ x: xm, y: ym });
+        // ondas
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.5)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.ellipse(p.x - 0.1 * e, p.y, 0.62 * e, 0.36 * e, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // cuerpo
+        ctx.fillStyle = pa.c;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 0.32 * e, 0.2 * e, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        // cabeza y pico (avanzan hacia el este)
+        ctx.fillStyle = '#166534';
+        ctx.beginPath();
+        ctx.arc(p.x + 0.3 * e, p.y, 0.12 * e, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(p.x + 0.4 * e, p.y - 0.05 * e);
+        ctx.lineTo(p.x + 0.54 * e, p.y);
+        ctx.lineTo(p.x + 0.4 * e, p.y + 0.05 * e);
+        ctx.closePath();
+        ctx.fill();
+      });
+
+      // 7. Baranda de seguridad sobre los muros
+      const yBar = [aPantalla({ x: xa, y: yIni + muroM / 2 }).y, aPantalla({ x: xa, y: yFin - muroM / 2 }).y];
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.95)';
+      ctx.lineWidth = Math.max(1.2, 0.09 * e);
+      ctx.beginPath();
+      for (const yb of yBar) {
+        ctx.moveTo(total.x, yb);
+        ctx.lineTo(total.x + total.w, yb);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      for (let x = Math.ceil(xa / 1.6) * 1.6; x < xb; x += 1.6) {
+        const pxx = aPantalla({ x, y: 0 }).x;
+        for (const yb of yBar) {
+          ctx.fillRect(pxx - 1, yb - 1.5, 2, 3);
+        }
+      }
+
+      // 8. Destellos nocturnos sobre el agua
+      for (let k = 0; k < 14; k++) {
+        const hx = Math.sin(k * 12.9898 + xa) * 43758.5453;
+        const hy = Math.sin(k * 78.233 + xb) * 12345.6789;
+        const fx = hx - Math.floor(hx);
+        const fy = hy - Math.floor(hy);
+        const tw = (Math.sin(ahora / 300 + k * 1.7) + 1) / 2;
+        const p = aPantalla({ x: xa + fx * (xb - xa), y: yIni + muroM + fy * (altoCanal - 2 * muroM) });
+        this.lucesPendientes.push({ tipo: 'punto', x: p.x, y: p.y, r: 0.5 * e, color: '186, 230, 253', a: 0.5 * tw });
+      }
+
+      // 9. Reflejo luminoso del tren sobre el agua
+      if (this.tren.activo) {
+        const xN = this.tren.xNarizM;
+        const xC = this.tren.xNarizM - this.tren.sentido * this.largoTotalTrenM;
+        const i0 = Math.max(xa, Math.min(xN, xC));
+        const i1 = Math.min(xb, Math.max(xN, xC));
+        if (i1 > i0) {
+          const pa = aPantalla({ x: i0, y: 0 }).x;
+          const pb = aPantalla({ x: i1, y: 0 }).x;
+          this.lucesPendientes.push({
+            tipo: 'rect',
+            x: (pa + pb) / 2,
+            y: agua.y + agua.h / 2,
+            w: pb - pa,
+            h: agua.h,
+            color: '186, 230, 253',
+            a: 0.2,
+            minimo: 0.45
+          });
+        }
+      }
+
       ctx.restore();
     }
 
@@ -708,6 +988,20 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     const x0 = -4;
     const anchoTotal = ctx.canvas.width + 8;
 
+    // ---------- 0. Sombra del tren sobre el suelo (se desplaza con él) ----------
+    if (this.tren.activo) {
+      const xN = px(this.tren.xNarizM);
+      const xC = px(this.tren.xNarizM - this.tren.sentido * this.largoTotalTrenM);
+      const xa = Math.min(xN, xC) + 0.9 * e;
+      const xb = Math.max(xN, xC) + 0.9 * e;
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.4 + 0.6 * this.luzDia)})`;
+      ctx.beginPath();
+      ctx.roundRect(xa, yc - 1.45 * e + 1.9 * e, xb - xa, 2.9 * e, 0.6 * e);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // ---------- 1. Pilas (cabezales visibles a los costados de la cubierta) ----------
     const xPilas: number[] = [];
     if (medidas) {
@@ -757,7 +1051,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
 
     // ---------- 2. Cubierta con sombra proyectada sobre lo que hay debajo ----------
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowColor = `rgba(0, 0, 0, ${0.6 * (0.4 + 0.6 * this.luzDia)})`;
     ctx.shadowBlur = 0.8 * e;
     ctx.shadowOffsetX = 0.4 * e;
     ctx.shadowOffsetY = 0.95 * e;
@@ -861,11 +1155,71 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       ctx.fill();
     }
 
+    // ---------- 6b. Señales de aviso (luces rojas alternadas) antes y durante el paso del tren ----------
+    if (this.avisoTren) {
+      const parpadeo = Math.floor(performance.now() / 380) % 2 === 0;
+      for (const xs of [limites.min + 7, limites.max - 7]) {
+        const cx = px(xs);
+        const cy = yTop - 0.7 * e;
+        const w = 3.2 * e;
+        const h = 1.3 * e;
+
+        ctx.fillStyle = '#111827';
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 0.25 * e);
+        ctx.fill();
+        ctx.stroke();
+
+        // franja de precaución
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx - w / 2 + 1, cy + h * 0.22, w - 2, h * 0.22);
+        ctx.clip();
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(cx - w / 2, cy + h * 0.22, w, h * 0.3);
+        ctx.fillStyle = '#111827';
+        for (let k = -w; k < w; k += 0.5 * e) {
+          ctx.beginPath();
+          ctx.moveTo(cx - w / 2 + k, cy + h * 0.5);
+          ctx.lineTo(cx - w / 2 + k + 0.25 * e, cy + h * 0.5);
+          ctx.lineTo(cx - w / 2 + k + 0.5 * e, cy + h * 0.22);
+          ctx.lineTo(cx - w / 2 + k + 0.25 * e, cy + h * 0.22);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // dos lámparas alternadas
+        [-1, 1].forEach((sg, i) => {
+          const encendida = (i === 0) === parpadeo;
+          const lx = cx + sg * w * 0.26;
+          const ly = cy - h * 0.18;
+          ctx.fillStyle = encendida ? '#ef4444' : '#451a1a';
+          ctx.beginPath();
+          ctx.arc(lx, ly, 0.3 * e, 0, Math.PI * 2);
+          ctx.fill();
+          if (encendida) {
+            this.lucesPendientes.push({
+              tipo: 'punto',
+              x: lx,
+              y: ly,
+              r: 2.6 * e,
+              color: '239, 68, 68',
+              a: 0.9,
+              minimo: 0.8
+            });
+          }
+        });
+      }
+    }
+
     // ---------- 7. Tren ----------
     this.dibujarTrenElevado(ctx, yc, e, px);
   }
 
-  /** Composición de 4 coches vista en planta: techo, equipos, cabinas con luces y sombra proyectada. */
+  /** Composición vista en planta: coches de pasajeros / locomotora / vagones de carga con luces y sombra. */
   private dibujarTrenElevado(
     ctx: CanvasRenderingContext2D,
     yc: number,
@@ -873,183 +1227,1381 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     px: (xM: number) => number
   ): void {
     const t = this.tren;
-    if (!t.activo) return;
+    if (!t.activo || this.composicionTren.length === 0) return;
 
     const s = t.sentido;
-    const largoCoche = this.largoCocheTrenM;
+    const coches = this.composicionTren;
     const hueco = this.huecoCocheTrenM;
-    const n = this.cantidadCochesTren;
+    const n = coches.length;
     const anchoCanvas = ctx.canvas.width;
-    const Lp = largoCoche * e;
-    const Wp = 2.9 * e;
+    const ahora = performance.now();
 
-    // Fuelles entre coches
+    const d0s: number[] = [];
+    let acum = 0;
+    for (const c of coches) {
+      d0s.push(acum);
+      acum += c.largoM + hueco;
+    }
+
+    // Acoples / fuelles entre coches
     for (let i = 0; i < n - 1; i++) {
-      const xa = px(t.xNarizM - s * (i * (largoCoche + hueco) + largoCoche));
-      const xb = px(t.xNarizM - s * ((i + 1) * (largoCoche + hueco)));
+      const xa = px(t.xNarizM - s * (d0s[i] + coches[i].largoM));
+      const xb = px(t.xNarizM - s * d0s[i + 1]);
       const izq = Math.min(xa, xb);
       const ancho = Math.abs(xb - xa);
       if (izq + ancho < 0 || izq > anchoCanvas) continue;
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(izq, yc - 1.0 * e, ancho, 2.0 * e);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      for (let f = 1; f < 4; f++) {
-        const fx = izq + (ancho * f) / 4;
-        ctx.moveTo(fx, yc - 1.0 * e);
-        ctx.lineTo(fx, yc + 1.0 * e);
+
+      if (coches[i].tipo === 'carga' && coches[i + 1].tipo === 'carga') {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(1.5, 0.16 * e);
+        ctx.beginPath();
+        ctx.moveTo(izq, yc);
+        ctx.lineTo(izq + ancho, yc);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#1f2937';
+        ctx.fillRect(izq, yc - 1.0 * e, ancho, 2.0 * e);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (let f = 1; f < 4; f++) {
+          const fx = izq + (ancho * f) / 4;
+          ctx.moveTo(fx, yc - 1.0 * e);
+          ctx.lineTo(fx, yc + 1.0 * e);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
     }
 
     for (let i = 0; i < n; i++) {
-      const d0 = i * (largoCoche + hueco);
-      const xa = px(t.xNarizM - s * d0);
-      const xb = px(t.xNarizM - s * (d0 + largoCoche));
-      const cx = (xa + xb) / 2;
+      const c = coches[i];
+      const xa = px(t.xNarizM - s * d0s[i]);
+      const xb = px(t.xNarizM - s * (d0s[i] + c.largoM));
       if (Math.max(xa, xb) < -4 || Math.min(xa, xb) > anchoCanvas + 4) continue;
 
-      const esCabinaFrente = i === 0;
-      const esCabinaCola = i === n - 1;
-      const rF = (esCabinaFrente ? 0.95 : 0.28) * e;
-      const rC = (esCabinaCola ? 0.95 : 0.28) * e;
-      // En coordenadas locales +x es el sentido de marcha
-      const radios = [rC, rF, rF, rC];
-
       ctx.save();
-      ctx.translate(cx, yc);
+      ctx.translate((xa + xb) / 2, yc);
       ctx.scale(s, 1);
+      if (c.tipo === 'carga') {
+        this.dibujarVagonCarga(ctx, e, c);
+      } else {
+        const esFrente = i === 0;
+        const esCola = c.tipo === 'pasajeros' && i === n - 1;
+        this.dibujarCochePasajeros(ctx, e, c, esFrente, esCola);
+      }
+      ctx.restore();
+    }
 
-      // Carrocería con sombra proyectada sobre la cubierta
-      ctx.save();
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = 0.7 * e;
-      ctx.shadowOffsetX = 0.35 * e;
-      ctx.shadowOffsetY = 0.8 * e;
-      ctx.fillStyle = '#e2e8f0';
+    // Faro delantero, luz trasera y reflejos del tren
+    const xNariz = px(t.xNarizM);
+    const xCola = px(t.xNarizM - s * this.largoTotalTrenM);
+    this.lucesPendientes.push({
+      tipo: 'haz',
+      x: xNariz,
+      y: yc,
+      r: 11 * e,
+      w: 6 * e,
+      ang: s === 1 ? 0 : Math.PI,
+      color: '254, 249, 195',
+      a: 0.38,
+      minimo: 0.1
+    });
+    this.lucesPendientes.push({ tipo: 'punto', x: xCola, y: yc, r: 2.6 * e, color: '239, 68, 68', a: 0.5, minimo: 0.2 });
+
+    // Destellos y chispas sobre los rieles por delante y por detrás del tren
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const ex of [xNariz + s * 1.0 * e, xCola - s * 1.0 * e]) {
+      for (const yR of [-0.7175, 0.7175]) {
+        const yy = yc + yR * e;
+        const flick = 0.6 + 0.4 * Math.sin(ahora / 45 + yR * 10);
+        this.lucesPendientes.push({
+          tipo: 'punto',
+          x: ex,
+          y: yy,
+          r: 1.5 * e,
+          color: '255, 255, 230',
+          a: 0.9 * flick,
+          minimo: 0.55
+        });
+        ctx.strokeStyle = 'rgba(255, 244, 200, 0.9)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          ctx.moveTo(ex, yy);
+          ctx.lineTo(ex + (Math.random() - 0.5) * 0.9 * e, yy + (Math.random() - 0.5) * 0.55 * e);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Coche de pasajeros o locomotora (coordenadas locales: +x = sentido de marcha). */
+  private dibujarCochePasajeros(
+    ctx: CanvasRenderingContext2D,
+    e: number,
+    coche: CocheTren,
+    esFrente: boolean,
+    esCola: boolean
+  ): void {
+    const Lp = coche.largoM * e;
+    const Wp = 2.9 * e;
+    const rF = (esFrente ? 0.95 : 0.28) * e;
+    const rC = (esCola ? 0.95 : 0.28) * e;
+    const radios = [rC, rF, rF, rC];
+    const esLoco = coche.tipo === 'locomotora';
+
+    // Carrocería con sombra proyectada sobre la cubierta
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 0.7 * e;
+    ctx.shadowOffsetX = 0.35 * e;
+    ctx.shadowOffsetY = 0.8 * e;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
+    ctx.fill();
+    ctx.restore();
+
+    // Techo con degradado transversal
+    const gTecho = ctx.createLinearGradient(0, -Wp / 2, 0, Wp / 2);
+    gTecho.addColorStop(0, '#9aa8ba');
+    gTecho.addColorStop(0.35, coche.color);
+    gTecho.addColorStop(0.5, '#ffffff');
+    gTecho.addColorStop(0.65, coche.color);
+    gTecho.addColorStop(1, '#9aa8ba');
+    ctx.fillStyle = gTecho;
+    ctx.beginPath();
+    ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.7)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Franjas laterales
+    const xIni = -Lp / 2 + (esCola ? 1.7 : 0.3) * e;
+    const xFin = Lp / 2 - (esFrente ? 1.7 : 0.3) * e;
+    for (const sg of [-1, 1]) {
+      const yB = sg * (Wp / 2 - 0.42 * e);
+      ctx.fillStyle = coche.acento;
+      ctx.fillRect(xIni, yB - 0.13 * e, xFin - xIni, 0.26 * e);
+      ctx.fillStyle = '#FDD839';
+      ctx.fillRect(xIni, yB - sg * 0.26 * e - 0.04 * e, xFin - xIni, 0.08 * e);
+    }
+
+    // Juntas de paneles
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    for (let jx = xIni + 4.5 * e; jx < xFin - 1 * e; jx += 4.5 * e) {
+      ctx.moveTo(jx, -Wp / 2 + 0.7 * e);
+      ctx.lineTo(jx, Wp / 2 - 0.7 * e);
+    }
+    ctx.stroke();
+
+    // Equipos de aire acondicionado
+    const zona = xFin - xIni;
+    for (const f of esLoco ? [0.3, 0.7] : [0.2, 0.5, 0.8]) {
+      const bx = xIni + zona * f;
+      const bw = 2.4 * e;
+      const bh = 1.2 * e;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(bx - bw / 2, -bh / 2, bw, bh);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - bw / 2, -bh / 2, bw, bh);
+      ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
+      ctx.arc(bx, 0, 0.38 * e, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.6)';
+      ctx.beginPath();
+      ctx.moveTo(bx - 0.38 * e, 0);
+      ctx.lineTo(bx + 0.38 * e, 0);
+      ctx.moveTo(bx, -0.38 * e);
+      ctx.lineTo(bx, 0.38 * e);
+      ctx.stroke();
+    }
+
+    // Cabinas
+    const cabinas: { sg: 1 | -1; luz: string }[] = [];
+    if (esFrente) cabinas.push({ sg: 1, luz: '#fef9c3' });
+    if (esCola) cabinas.push({ sg: -1, luz: '#ef4444' });
+    for (const cab of cabinas) {
+      const xe = cab.sg * (Lp / 2);
+      const gx0 = cab.sg === 1 ? xe - 1.5 * e : xe + 0.28 * e;
+      const rad =
+        cab.sg === 1
+          ? [0.15 * e, 0.6 * e, 0.6 * e, 0.15 * e]
+          : [0.6 * e, 0.15 * e, 0.15 * e, 0.6 * e];
+      const gVidrio = ctx.createLinearGradient(0, -0.95 * e, 0, 0.95 * e);
+      gVidrio.addColorStop(0, '#0b1220');
+      gVidrio.addColorStop(0.5, '#334155');
+      gVidrio.addColorStop(1, '#0b1220');
+      ctx.fillStyle = gVidrio;
+      ctx.beginPath();
+      ctx.roundRect(gx0, -0.95 * e, 1.22 * e, 1.9 * e, rad);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      for (const sy of [-1, 1]) {
+        ctx.fillStyle = cab.luz;
+        ctx.beginPath();
+        ctx.arc(xe - cab.sg * 0.3 * e, sy * 0.8 * e, Math.max(1.3, 0.16 * e), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Ventanillas iluminadas (se ven de noche como un resplandor lateral)
+    if (!esLoco) {
+      for (const sg of [-1, 1]) {
+        const p = this.aPixelesDesdeTransformacion(ctx, (xIni + xFin) / 2, sg * (Wp / 2 - 0.05 * e));
+        this.lucesPendientes.push({
+          tipo: 'rect',
+          x: p.x,
+          y: p.y,
+          w: Math.abs((xFin - xIni) * 0.9),
+          h: Math.max(1.4, 0.22 * e),
+          color: '254, 240, 160',
+          a: 0.55
+        });
+      }
+    }
+  }
+
+  /** Vagón plataforma con 0–2 contenedores de colores. */
+  private dibujarVagonCarga(ctx: CanvasRenderingContext2D, e: number, coche: CocheTren): void {
+    const Lp = coche.largoM * e;
+    const Wp = 2.7 * e;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 0.7 * e;
+    ctx.shadowOffsetX = 0.35 * e;
+    ctx.shadowOffsetY = 0.8 * e;
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(-Lp / 2, -Wp / 2, Lp, Wp);
+    ctx.restore();
+
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-Lp / 2, -Wp / 2, Lp, Wp);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-Lp / 2, -Wp / 2, Lp, Wp);
+
+    if (coche.contenedores.length === 0) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      for (let k = -2; k <= 2; k++) {
+        ctx.beginPath();
+        ctx.moveTo(k * 2.2 * e, -Wp / 2 + 0.2 * e);
+        ctx.lineTo(k * 2.2 * e, Wp / 2 - 0.2 * e);
+        ctx.stroke();
+      }
+      return;
+    }
+
+    coche.contenedores.forEach((col, k) => {
+      const cx = (k === 0 ? -1 : 1) * 3.2 * e;
+      const w = 5.6 * e;
+      const h = 2.45 * e;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+      ctx.shadowBlur = 0.3 * e;
+      ctx.shadowOffsetY = 0.25 * e;
+      ctx.fillStyle = col;
+      ctx.fillRect(cx - w / 2, -h / 2, w, h);
       ctx.restore();
 
-      // Techo con degradado transversal
-      const gTecho = ctx.createLinearGradient(0, -Wp / 2, 0, Wp / 2);
-      gTecho.addColorStop(0, '#b6c2d1');
-      gTecho.addColorStop(0.35, '#f8fafc');
-      gTecho.addColorStop(0.5, '#ffffff');
-      gTecho.addColorStop(0.65, '#f8fafc');
-      gTecho.addColorStop(1, '#b6c2d1');
-      ctx.fillStyle = gTecho;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.roundRect(-Lp / 2, -Wp / 2, Lp, Wp, radios);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(51, 65, 85, 0.7)';
-      ctx.lineWidth = 1;
+      for (let r = -w / 2 + 0.5 * e; r < w / 2; r += 0.5 * e) {
+        ctx.moveTo(cx + r, -h / 2);
+        ctx.lineTo(cx + r, h / 2);
+      }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillRect(cx - w / 2, -h / 2, w, h * 0.22);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+      ctx.strokeRect(cx - w / 2, -h / 2, w, h);
+    });
+  }
+
+  // =====================================================================================
+  //  AMBIENTE: ciclo día/noche, luces aditivas
+  // =====================================================================================
+
+  /** Calcula la luz del día (0 = noche, 1 = día) y la calidez del atardecer/amanecer. */
+  private calcularAmbiente(ahora: number): void {
+    const modo = this.modoAmbiente();
+    if (modo === 'dia') {
+      this.luzDia = 1;
+      this.calidez = 0;
+      return;
+    }
+    if (modo === 'noche') {
+      this.luzDia = 0;
+      this.calidez = 0;
+      return;
+    }
+
+    const ciclo = this.duracionCicloMs;
+    const f = ((((ahora - this.inicioCicloMs) % ciclo) + ciclo) % ciclo) / ciclo;
+    const suave = (a: number, b: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+
+    // 0–0.40 día · 0.40–0.52 atardecer · 0.52–0.88 noche · 0.88–1 amanecer
+    let luz: number;
+    if (f < 0.4) luz = 1;
+    else if (f < 0.52) luz = 1 - suave(0.4, 0.52, f);
+    else if (f < 0.88) luz = 0;
+    else luz = suave(0.88, 1, f);
+
+    this.luzDia = luz;
+    this.calidez = Math.max(0, Math.min(1, 4 * luz * (1 - luz)));
+  }
+
+  /** Aplica el "color grading" del momento del día sobre toda la escena ya dibujada. */
+  private aplicarAmbiente(ctx: CanvasRenderingContext2D, ancho: number, alto: number): void {
+    const luz = this.luzDia;
+    const noche = 1 - luz;
+
+    ctx.save();
+    if (luz > 0.01) {
+      // Día: lavado claro que levanta el brillo del asfalto y del césped
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = `rgba(120, 130, 150, ${0.22 * luz})`;
+      ctx.fillRect(0, 0, ancho, alto);
+    }
+    if (noche > 0.01) {
+      // Noche: oscurecimiento azulado
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = `rgba(60, 76, 135, ${0.86 * noche})`;
+      ctx.fillRect(0, 0, ancho, alto);
+    }
+    if (this.calidez > 0.02) {
+      // Atardecer / amanecer: tinte cálido
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.fillStyle = `rgba(255, 140, 60, ${0.5 * this.calidez})`;
+      ctx.fillRect(0, 0, ancho, alto);
+    }
+    ctx.restore();
+  }
+
+  /** Dibuja (aditivo) todas las luces registradas durante el cuadro: postes, faros, tren, semáforos… */
+  private dibujarLucesPendientes(ctx: CanvasRenderingContext2D): void {
+    const noche = 1 - this.luzDia;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (const l of this.lucesPendientes) {
+      const a = l.a * Math.max(l.minimo ?? 0, noche);
+      if (a < 0.01) continue;
+
+      if (l.tipo === 'punto') {
+        const r = l.r ?? 10;
+        const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, r);
+        g.addColorStop(0, `rgba(${l.color}, ${a})`);
+        g.addColorStop(1, `rgba(${l.color}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(l.x, l.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (l.tipo === 'haz') {
+        const largo = l.r ?? 40;
+        const ancho = l.w ?? 30;
+        ctx.save();
+        ctx.translate(l.x, l.y);
+        ctx.rotate(l.ang ?? 0);
+        const g = ctx.createLinearGradient(0, 0, largo, 0);
+        g.addColorStop(0, `rgba(${l.color}, ${a})`);
+        g.addColorStop(1, `rgba(${l.color}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, -ancho * 0.12);
+        ctx.lineTo(largo, -ancho * 0.5);
+        ctx.lineTo(largo, ancho * 0.5);
+        ctx.lineTo(0, ancho * 0.12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        const w = l.w ?? 10;
+        const h = l.h ?? 4;
+        ctx.fillStyle = `rgba(${l.color}, ${a})`;
+        ctx.fillRect(l.x - w / 2, l.y - h / 2, w, h);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private aPixelesDesdeTransformacion(ctx: CanvasRenderingContext2D, lx: number, ly: number): Punto2D {
+    const q = ctx.getTransform().transformPoint({ x: lx, y: ly });
+    return { x: q.x, y: q.y };
+  }
+
+  // =====================================================================================
+  //  MOBILIARIO URBANO, SEÑALES Y MARCAS VIALES
+  // =====================================================================================
+
+  /** Poste de alumbrado (uno o varios brazos) con halo de luz nocturno. Coordenadas en metros. */
+  private dibujarPosteAlumbrado(
+    ctx: CanvasRenderingContext2D,
+    base: Punto2D,
+    brazos: Punto2D[],
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    const pb = aPantalla(base);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const br of brazos) {
+      const ph = aPantalla({ x: base.x + br.x, y: base.y + br.y });
+
+      // sombra del brazo
+      ctx.strokeStyle = `rgba(0, 0, 0, ${0.25 * (0.35 + 0.65 * this.luzDia)})`;
+      ctx.lineWidth = Math.max(1.2, 0.12 * e);
+      ctx.beginPath();
+      ctx.moveTo(pb.x + 0.4 * e, pb.y + 0.5 * e);
+      ctx.lineTo(ph.x + 0.4 * e, ph.y + 0.5 * e);
       ctx.stroke();
 
-      // Franjas laterales institucionales (azul + amarillo)
-      const xIni = -Lp / 2 + (esCabinaCola ? 1.7 : 0.3) * e;
-      const xFin = Lp / 2 - (esCabinaFrente ? 1.7 : 0.3) * e;
-      for (const sg of [-1, 1]) {
-        const yB = sg * (Wp / 2 - 0.42 * e);
-        ctx.fillStyle = '#005FAE';
-        ctx.fillRect(xIni, yB - 0.13 * e, xFin - xIni, 0.26 * e);
-        ctx.fillStyle = '#FDD839';
-        ctx.fillRect(xIni, yB - sg * 0.26 * e - 0.04 * e, xFin - xIni, 0.08 * e);
-      }
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = Math.max(1.1, 0.1 * e);
+      ctx.beginPath();
+      ctx.moveTo(pb.x, pb.y);
+      ctx.lineTo(ph.x, ph.y);
+      ctx.stroke();
 
-      // Juntas de paneles del techo
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#475569';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
-      for (let jx = xIni + 4.5 * e; jx < xFin - 1 * e; jx += 4.5 * e) {
-        ctx.moveTo(jx, -Wp / 2 + 0.7 * e);
-        ctx.lineTo(jx, Wp / 2 - 0.7 * e);
-      }
+      ctx.ellipse(ph.x, ph.y, Math.max(1.8, 0.22 * e), Math.max(1.3, 0.16 * e), 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
 
-      // Equipos de aire acondicionado sobre el techo
-      const zona = xFin - xIni;
-      for (const f of [0.2, 0.5, 0.8]) {
-        const bx = xIni + zona * f;
-        const bw = 2.4 * e;
-        const bh = 1.2 * e;
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(bx - bw / 2, -bh / 2, bw, bh);
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(bx - bw / 2, -bh / 2, bw, bh);
-        ctx.fillStyle = '#475569';
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: ph.x,
+        y: ph.y,
+        r: 5.5 * e,
+        color: '255, 214, 140',
+        a: 0.55
+      });
+    }
+
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.arc(pb.x, pb.y, Math.max(1.8, 0.2 * e), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Señal vertical vista en planta (placa elevada sobre su poste). */
+  private dibujarSenalVertical(
+    ctx: CanvasRenderingContext2D,
+    pt: Punto2D,
+    tipo: 'ceda' | 'velocidad' | 'ovalo',
+    e: number
+  ): void {
+    const r = Math.max(4.2, 0.7 * e);
+    const cx = pt.x;
+    const cy = pt.y - 1.0 * e;
+
+    ctx.save();
+    // poste
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = Math.max(1, 0.1 * e);
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    ctx.lineTo(cx, cy);
+    ctx.stroke();
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, Math.max(1.4, 0.14 * e), 0, Math.PI * 2);
+    ctx.fill();
+
+    // sombra de la placa
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.35 + 0.65 * this.luzDia)})`;
+    ctx.beginPath();
+    ctx.arc(cx + 0.35 * e, cy + 0.45 * e, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (tipo === 'ceda') {
+      ctx.beginPath();
+      ctx.moveTo(cx - r, cy - r * 0.78);
+      ctx.lineTo(cx + r, cy - r * 0.78);
+      ctx.lineTo(cx, cy + r * 0.92);
+      ctx.closePath();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = Math.max(1.4, r * 0.26);
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    } else if (tipo === 'velocidad') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = Math.max(1.4, r * 0.24);
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `800 ${Math.max(6, r * 1.0)}px Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('40', cx, cy + 0.5);
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fill();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = Math.max(1, r * 0.2);
+      ctx.stroke();
+      // flechas circulares (sentido antihorario)
+      const ra = r * 0.52;
+      ctx.lineWidth = Math.max(1.1, r * 0.2);
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 3; k++) {
+        const a0 = (k * 2 * Math.PI) / 3 + 0.25;
+        const a1 = a0 + 1.45;
         ctx.beginPath();
-        ctx.arc(bx, 0, 0.38 * e, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.6)';
-        ctx.beginPath();
-        ctx.moveTo(bx - 0.38 * e, 0);
-        ctx.lineTo(bx + 0.38 * e, 0);
-        ctx.moveTo(bx, -0.38 * e);
-        ctx.lineTo(bx, 0.38 * e);
+        ctx.arc(cx, cy, ra, a0, a1);
         ctx.stroke();
+        const hx = cx + Math.cos(a1) * ra;
+        const hy = cy + Math.sin(a1) * ra;
+        const tx = -Math.sin(a1);
+        const ty = Math.cos(a1);
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(hx + tx * r * 0.3, hy + ty * r * 0.3);
+        ctx.lineTo(hx - ty * r * 0.2, hy + tx * r * 0.2);
+        ctx.lineTo(hx + ty * r * 0.2, hy - tx * r * 0.2);
+        ctx.closePath();
+        ctx.fill();
       }
+    }
+    ctx.restore();
+  }
 
-      // Cabinas (parabrisas oscuro) en los extremos del tren
-      const cabinas: { sg: 1 | -1; luz: string }[] = [];
-      if (esCabinaFrente) cabinas.push({ sg: 1, luz: '#fef9c3' });
-      if (esCabinaCola) cabinas.push({ sg: -1, luz: '#ef4444' });
-      for (const cab of cabinas) {
-        const xe = cab.sg * (Lp / 2);
-        const gx0 = cab.sg === 1 ? xe - 1.5 * e : xe + 0.28 * e;
-        const gw = 1.22 * e;
-        const rad =
-          cab.sg === 1
-            ? [0.15 * e, 0.6 * e, 0.6 * e, 0.15 * e]
-            : [0.6 * e, 0.15 * e, 0.15 * e, 0.6 * e];
-        const gVidrio = ctx.createLinearGradient(0, -0.95 * e, 0, 0.95 * e);
-        gVidrio.addColorStop(0, '#0b1220');
-        gVidrio.addColorStop(0.5, '#334155');
-        gVidrio.addColorStop(1, '#0b1220');
-        ctx.fillStyle = gVidrio;
-        ctx.beginPath();
-        ctx.roundRect(gx0, -0.95 * e, gw, 1.9 * e, rad);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
+  /** Texto pintado sobre el pavimento, legible para el conductor que avanza en esa dirección. */
+  private dibujarTextoVial(
+    ctx: CanvasRenderingContext2D,
+    texto: string,
+    centroPx: Punto2D,
+    anguloMundoRad: number,
+    e: number
+  ): void {
+    const anguloCanvas = Math.atan2(-Math.sin(anguloMundoRad), Math.cos(anguloMundoRad));
+    ctx.save();
+    ctx.translate(centroPx.x, centroPx.y);
+    ctx.rotate(anguloCanvas + Math.PI / 2);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+    ctx.font = `800 ${Math.max(7, 0.95 * e)}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(texto, 0, 0);
+    ctx.restore();
+  }
 
-        // Luces (faros blancos delante, luces rojas atrás)
-        for (const sy of [-1, 1]) {
-          ctx.fillStyle = cab.luz;
+  /** Líneas de pare en los accesos al óvalo (calzadas que ingresan). */
+  private dibujarMarcasViales(
+    ctx: CanvasRenderingContext2D,
+    ramalesLaterales: Punto2D[][],
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    if (!medidas) return;
+
+    const grosor = Math.max(2, 0.42 * e);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+    ctx.lineWidth = grosor;
+    ctx.lineCap = 'butt';
+
+    const barra = (a: Punto2D, b: Punto2D): void => {
+      const pa = aPantalla(a);
+      const pb = aPantalla(b);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+    };
+
+    for (const ramal of ramalesLaterales) {
+      if (ramal.length < 4) continue;
+      const xs = ramal.map((p) => p.x);
+      const ys = ramal.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const cx = (minX + maxX) * 0.5;
+
+      if (cx < 0 && maxY > medidas.ryExt + 3.5) {
+        const y = medidas.ryExt + 2.6;
+        barra({ x: minX + 0.15, y }, { x: maxX - 0.15, y });
+      }
+      if (cx > 0 && minY < -medidas.ryExt - 3.5) {
+        const y = -(medidas.ryExt + 2.6);
+        barra({ x: minX + 0.15, y }, { x: maxX - 0.15, y });
+      }
+    }
+
+    for (const via of viasHorizontales) {
+      if (via.length < 4) continue;
+      const xs = via.map((p) => p.x);
+      const ys = via.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const cy = (minY + maxY) * 0.5;
+
+      if (cy < 0 && minX < -medidas.rxExt - 3.5) {
+        const x = -(medidas.rxExt + 2.6);
+        barra({ x, y: minY + 0.15 }, { x, y: maxY - 0.15 });
+      }
+      if (cy > 0 && maxX > medidas.rxExt + 3.5) {
+        const x = medidas.rxExt + 2.6;
+        barra({ x, y: minY + 0.15 }, { x, y: maxY - 0.15 });
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /** Replica la geometría de las veredas laterales de los ramales para ubicar el mobiliario. */
+  private construirTramosVeredaLateral(
+    ramalesLaterales: Punto2D[][],
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number }
+  ): TramoVeredaLateral[] {
+    const out: TramoVeredaLateral[] = [];
+    const hol = 0.2;
+    const verde = 0.95;
+    const vereda = 1.65;
+    const rxVI = medidas.rxExt + hol;
+    const ryVI = medidas.ryExt + hol;
+    const rxVE = rxVI + vereda;
+    const ryVE = ryVI + vereda;
+
+    const yEn = (x: number, ry: number, rx: number, sg: 1 | -1): number => {
+      const xa = Math.max(-rx * 0.99, Math.min(rx * 0.99, x));
+      return sg * ry * Math.sqrt(Math.max(0, 1 - (xa / rx) ** 2));
+    };
+    const xEn = (y: number, rx: number, ry: number, sg: 1 | -1): number => {
+      const ya = Math.max(-ry * 0.99, Math.min(ry * 0.99, y));
+      return sg * rx * Math.sqrt(Math.max(0, 1 - (ya / ry) ** 2));
+    };
+
+    for (const ramal of ramalesLaterales) {
+      if (ramal.length < 4) continue;
+      const xs = ramal.map((p) => p.x);
+      const ys = ramal.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      const laterales = [
+        {
+          interior: minX >= 0,
+          vi: minX - hol - verde - hol - vereda,
+          vf: minX - hol - verde - hol,
+          gi: minX - hol - verde,
+          gf: minX - hol,
+          signo: 1 as const
+        },
+        {
+          interior: maxX <= 0,
+          vi: maxX + hol + verde + hol,
+          vf: maxX + hol + verde + hol + vereda,
+          gi: maxX + hol,
+          gf: maxX + hol + verde,
+          signo: -1 as const
+        }
+      ];
+
+      for (const lat of laterales) {
+        if (lat.interior) continue;
+        for (const sy of [1, -1] as const) {
+          const anclaje =
+            sy > 0
+              ? Math.min(yEn(lat.vi, ryVI, rxVI, sy), yEn(lat.vf, ryVI, rxVI, sy), yEn(lat.vi, ryVE, rxVE, sy), yEn(lat.vf, ryVE, rxVE, sy))
+              : Math.max(yEn(lat.vi, ryVI, rxVI, sy), yEn(lat.vf, ryVI, rxVI, sy), yEn(lat.vi, ryVE, rxVE, sy), yEn(lat.vf, ryVE, rxVE, sy));
+          const a0 = sy > 0 ? Math.max(minY, anclaje) : minY;
+          const a1 = sy > 0 ? maxY : Math.min(maxY, anclaje);
+          if (a1 - a0 < 0.8) continue;
+          out.push({
+            orient: 'v',
+            a0,
+            a1,
+            c0: lat.vi,
+            c1: lat.vf,
+            cv0: lat.gi,
+            cv1: lat.gf,
+            signoVia: lat.signo,
+            extremoAnillo: sy > 0 ? 'ini' : 'fin'
+          });
+        }
+      }
+    }
+
+    for (const via of viasHorizontales) {
+      if (via.length < 4) continue;
+      const xs = via.map((p) => p.x);
+      const ys = via.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      const laterales = [
+        {
+          interior: minY >= 0,
+          vi: minY - hol - verde - hol - vereda,
+          vf: minY - hol - verde - hol,
+          gi: minY - hol - verde,
+          gf: minY - hol,
+          signo: 1 as const
+        },
+        {
+          interior: maxY <= 0,
+          vi: maxY + hol + verde + hol,
+          vf: maxY + hol + verde + hol + vereda,
+          gi: maxY + hol,
+          gf: maxY + hol + verde,
+          signo: -1 as const
+        }
+      ];
+
+      for (const lat of laterales) {
+        if (lat.interior) continue;
+        for (const sx of [1, -1] as const) {
+          const anclaje =
+            sx > 0
+              ? Math.min(xEn(lat.vi, rxVI, ryVI, sx), xEn(lat.vf, rxVI, ryVI, sx), xEn(lat.vi, rxVE, ryVE, sx), xEn(lat.vf, rxVE, ryVE, sx))
+              : Math.max(xEn(lat.vi, rxVI, ryVI, sx), xEn(lat.vf, rxVI, ryVI, sx), xEn(lat.vi, rxVE, ryVE, sx), xEn(lat.vf, rxVE, ryVE, sx));
+          const a0 = sx > 0 ? Math.max(minX, anclaje) : minX;
+          const a1 = sx > 0 ? maxX : Math.min(maxX, anclaje);
+          if (a1 - a0 < 0.8) continue;
+          out.push({
+            orient: 'h',
+            a0,
+            a1,
+            c0: lat.vi,
+            c1: lat.vf,
+            cv0: lat.gi,
+            cv1: lat.gf,
+            signoVia: lat.signo,
+            extremoAnillo: sx > 0 ? 'ini' : 'fin'
+          });
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Mobiliario junto a las veredas de los ramales: postes de alumbrado, señales verticales,
+   * bancas, tachos, paraderos, arbustos y símbolo de ciclovía. También registra rutas de peatones.
+   */
+  private dibujarMobiliarioUrbano(
+    ctx: CanvasRenderingContext2D,
+    ramalesLaterales: Punto2D[][],
+    viasHorizontales: Punto2D[][],
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    if (!medidas) return;
+
+    const tramos = this.construirTramosVeredaLateral(ramalesLaterales, viasHorizontales, medidas);
+    const luz = this.luzDia;
+    const tiposSenal: ('ceda' | 'velocidad' | 'ovalo')[] = ['ceda', 'velocidad', 'ovalo'];
+
+    const mundo = (t: TramoVeredaLateral, a: number, c: number): Punto2D =>
+      t.orient === 'v' ? { x: c, y: a } : { x: a, y: c };
+
+    const rectAlong = (t: TramoVeredaLateral, a: number, c: number, A: number, D: number) => {
+      const wx = t.orient === 'v' ? D : A;
+      const hy = t.orient === 'v' ? A : D;
+      const cx = t.orient === 'v' ? c : a;
+      const cy = t.orient === 'v' ? a : c;
+      const p1 = aPantalla({ x: cx - wx / 2, y: cy + hy / 2 });
+      const p2 = aPantalla({ x: cx + wx / 2, y: cy - hy / 2 });
+      return { x: p1.x, y: p1.y, w: p2.x - p1.x, h: p2.y - p1.y };
+    };
+
+    let idxSenal = 0;
+
+    for (const t of tramos) {
+      const L = t.a1 - t.a0;
+      if (L < 5) continue;
+
+      const desdeAnillo = (d: number): number => (t.extremoAnillo === 'ini' ? t.a0 + d : t.a1 - d);
+      const cMid = (t.c0 + t.c1) / 2;
+      const cViaBorde = t.signoVia > 0 ? t.c1 - 0.28 : t.c0 + 0.28;
+      const cEdificio = t.signoVia > 0 ? t.c0 + 0.5 : t.c1 - 0.5;
+      const cVerde = (t.cv0 + t.cv1) / 2;
+
+      // --- Arbustos en la faja verde, entre los árboles existentes ---
+      const av0 = t.extremoAnillo === 'ini' ? t.a0 + 1.8 : t.a0 + 0.8;
+      const av1 = t.extremoAnillo === 'ini' ? t.a1 - 0.8 : t.a1 - 1.8;
+      if (av1 - av0 >= 2.2) {
+        for (let a = av0 + 1.6 + 2.5; a <= av1 - 0.9; a += 5) {
+          const p = aPantalla(mundo(t, a, cVerde));
+          const r = Math.max(2.4, 0.42 * e);
+          ctx.fillStyle = `rgba(0, 0, 0, ${0.28 * (0.35 + 0.65 * luz)})`;
           ctx.beginPath();
-          ctx.arc(xe - cab.sg * 0.3 * e, sy * 0.8 * e, Math.max(1.3, 0.16 * e), 0, Math.PI * 2);
+          ctx.arc(p.x + 0.25 * e, p.y + 0.3 * e, r, 0, Math.PI * 2);
+          ctx.fill();
+          for (const [dx, dy, k, col] of [
+            [-0.45, 0.1, 0.8, '#166534'],
+            [0.4, -0.05, 0.85, '#15803d'],
+            [0, -0.1, 1, '#22c55e']
+          ] as const) {
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.arc(p.x + dx * r, p.y + dy * r, r * k * 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = 'rgba(187, 247, 208, 0.35)';
+          ctx.beginPath();
+          ctx.arc(p.x - r * 0.2, p.y - r * 0.3, r * 0.35, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      ctx.restore();
+      // --- Señal vertical cerca del anillo ---
+      const dSenal = 3.4;
+      if (L > dSenal + 1) {
+        const pS = aPantalla(mundo(t, desdeAnillo(dSenal), cViaBorde));
+        this.dibujarSenalVertical(ctx, pS, tiposSenal[idxSenal % tiposSenal.length], e);
+        idxSenal++;
+      }
+
+      // --- Postes de alumbrado cada 12 m (brazo hacia la calzada) ---
+      for (let d = 7; d < L - 2; d += 12) {
+        this.dibujarPosteAlumbrado(
+          ctx,
+          mundo(t, desdeAnillo(d), cViaBorde),
+          [t.orient === 'v' ? { x: t.signoVia * 1.5, y: 0 } : { x: 0, y: t.signoVia * 1.5 }],
+          aPantalla,
+          e
+        );
+      }
+
+      // --- Paradero (marquesina) ---
+      if (L >= 16) {
+        const a = desdeAnillo(L * 0.55);
+        const rp = rectAlong(t, a, t.signoVia > 0 ? t.c0 + 0.62 : t.c1 - 0.62, 3.0, 1.0);
+
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.35 + 0.65 * luz)})`;
+        ctx.fillRect(rp.x + 0.35 * e, rp.y + 0.45 * e, rp.w, rp.h);
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.5)';
+        ctx.fillRect(rp.x, rp.y, rp.w, rp.h);
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = Math.max(1, 0.08 * e);
+        ctx.strokeRect(rp.x, rp.y, rp.w, rp.h);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        if (t.orient === 'v') {
+          ctx.moveTo(rp.x, rp.y + rp.h / 2);
+          ctx.lineTo(rp.x + rp.w, rp.y + rp.h / 2);
+        } else {
+          ctx.moveTo(rp.x + rp.w / 2, rp.y);
+          ctx.lineTo(rp.x + rp.w / 2, rp.y + rp.h);
+        }
+        ctx.stroke();
+        // banca interior
+        ctx.fillStyle = '#a16207';
+        if (t.orient === 'v') ctx.fillRect(rp.x + rp.w * 0.2, rp.y + rp.h * 0.2, rp.w * 0.2, rp.h * 0.6);
+        else ctx.fillRect(rp.x + rp.w * 0.2, rp.y + rp.h * 0.2, rp.w * 0.6, rp.h * 0.2);
+
+        this.lucesPendientes.push({
+          tipo: 'rect',
+          x: rp.x + rp.w / 2,
+          y: rp.y + rp.h / 2,
+          w: rp.w,
+          h: rp.h,
+          color: '186, 230, 253',
+          a: 0.22
+        });
+      }
+
+      // --- Bancas y tachos del lado del edificio ---
+      const bancas = L >= 14 ? [L * 0.3, L * 0.82] : [];
+      for (const d of bancas) {
+        const rb = rectAlong(t, desdeAnillo(d), cEdificio, 1.4, 0.42);
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.28 * (0.35 + 0.65 * luz)})`;
+        ctx.fillRect(rb.x + 0.2 * e, rb.y + 0.25 * e, rb.w, rb.h);
+        ctx.fillStyle = '#a16207';
+        ctx.fillRect(rb.x, rb.y, rb.w, rb.h);
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(rb.x, rb.y, rb.w, rb.h);
+        ctx.strokeStyle = 'rgba(69, 26, 3, 0.6)';
+        ctx.beginPath();
+        if (t.orient === 'v') {
+          ctx.moveTo(rb.x + rb.w / 2, rb.y);
+          ctx.lineTo(rb.x + rb.w / 2, rb.y + rb.h);
+        } else {
+          ctx.moveTo(rb.x, rb.y + rb.h / 2);
+          ctx.lineTo(rb.x + rb.w, rb.y + rb.h / 2);
+        }
+        ctx.stroke();
+      }
+      for (const d of L >= 14 ? [L * 0.3 + 1.7, L * 0.7] : []) {
+        const p = aPantalla(mundo(t, desdeAnillo(d), cEdificio));
+        const r = Math.max(2, 0.24 * e);
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.35 + 0.65 * luz)})`;
+        ctx.beginPath();
+        ctx.arc(p.x + 0.18 * e, p.y + 0.22 * e, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#16a34a';
+        ctx.strokeStyle = '#052e16';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#052e16';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // --- Símbolo de ciclovía pintado sobre la vereda compartida ---
+      if (L >= 12) {
+        const p = aPantalla(mundo(t, desdeAnillo(L * 0.42), cMid));
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        if (t.orient === 'v') ctx.rotate(Math.PI / 2);
+        const r = Math.max(1.8, 0.26 * e);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+        ctx.lineWidth = Math.max(0.9, 0.07 * e);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-0.55 * e, 0, r, 0, Math.PI * 2);
+        ctx.arc(0.55 * e, 0, r, 0, Math.PI * 2);
+        ctx.moveTo(-0.55 * e, 0);
+        ctx.lineTo(-0.1 * e, -0.35 * e);
+        ctx.lineTo(0.35 * e, 0);
+        ctx.lineTo(0.55 * e, 0);
+        ctx.moveTo(-0.1 * e, -0.35 * e);
+        ctx.lineTo(0.3 * e, -0.35 * e);
+        ctx.moveTo(0.35 * e, 0);
+        ctx.lineTo(0.28 * e, -0.55 * e);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // --- Peatones que caminan por la vereda ---
+      for (const off of [-0.38, 0.38]) {
+        this.rutasPeatonales.push({
+          pts: [mundo(t, t.a0 + 1.4, cMid + off), mundo(t, t.a1 - 1.4, cMid + off)],
+          n: L > 20 ? 2 : 1,
+          v: 0.95 + Math.abs(off) * 0.6
+        });
+      }
+    }
+  }
+
+  /** Postes de alumbrado alrededor del anillo (fuera de las calzadas que llegan al óvalo). */
+  private dibujarPostesAnillo(
+    ctx: CanvasRenderingContext2D,
+    medidas: { rxInt: number; ryInt: number; rxExt: number; ryExt: number } | null,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    if (!medidas) return;
+
+    for (let deg = 7.5; deg < 360; deg += 15) {
+      const rad = (deg * Math.PI) / 180;
+      const p: Punto2D = {
+        x: (medidas.rxExt + 2.7) * Math.cos(rad),
+        y: (medidas.ryExt + 2.7) * Math.sin(rad)
+      };
+      const sobreVia = this.rectsVias.some(
+        (r) => p.x > r.minX - 2.4 && p.x < r.maxX + 2.4 && p.y > r.minY - 2.4 && p.y < r.maxY + 2.4
+      );
+      if (sobreVia) continue;
+
+      this.dibujarPosteAlumbrado(
+        ctx,
+        p,
+        [{ x: -Math.cos(rad) * 1.3, y: -Math.sin(rad) * 1.3 }],
+        aPantalla,
+        e
+      );
+    }
+  }
+
+  // =====================================================================================
+  //  PEATONES
+  // =====================================================================================
+
+  private puntoEnRuta(pts: Punto2D[], s: number): { p: Punto2D; dx: number; dy: number } {
+    let resto = s;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const dx = pts[i + 1].x - pts[i].x;
+      const dy = pts[i + 1].y - pts[i].y;
+      const len = Math.hypot(dx, dy);
+      if (resto <= len || i === pts.length - 2) {
+        const k = len > 0 ? Math.min(1, resto / len) : 0;
+        return { p: { x: pts[i].x + dx * k, y: pts[i].y + dy * k }, dx, dy };
+      }
+      resto -= len;
+    }
+    return { p: pts[0], dx: 1, dy: 0 };
+  }
+
+  private dibujarPeatones(
+    ctx: CanvasRenderingContext2D,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    const ahora = performance.now() / 1000;
+    const ropa = ['#ef4444', '#3b82f6', '#f59e0b', '#22c55e', '#a855f7', '#ec4899', '#14b8a6', '#f97316'];
+    const piel = ['#f1c9a5', '#d9a47a', '#b98055', '#8d5a3b'];
+
+    let k = 0;
+    ctx.save();
+    for (const ruta of this.rutasPeatonales) {
+      let L = 0;
+      for (let i = 0; i < ruta.pts.length - 1; i++) {
+        L += Math.hypot(ruta.pts[i + 1].x - ruta.pts[i].x, ruta.pts[i + 1].y - ruta.pts[i].y);
+      }
+      if (L < 0.5) continue;
+
+      for (let i = 0; i < ruta.n; i++, k++) {
+        const fase = (ahora * ruta.v + (i * 2 * L) / ruta.n + k * 3.7) % (2 * L);
+        const adelante = fase <= L;
+        const s = adelante ? fase : 2 * L - fase;
+        const { p, dx, dy } = this.puntoEnRuta(ruta.pts, s);
+        const px = aPantalla(p);
+        const signo = adelante ? 1 : -1;
+        const ang = Math.atan2(-dy * signo, dx * signo);
+        const paso = Math.sin(ahora * 7 + k);
+
+        ctx.save();
+        ctx.translate(px.x, px.y);
+
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.35 + 0.65 * this.luzDia)})`;
+        ctx.beginPath();
+        ctx.ellipse(0.18 * e, 0.2 * e, Math.max(1.6, 0.2 * e), Math.max(2.2, 0.32 * e), 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.rotate(ang);
+        // pies
+        ctx.fillStyle = '#1f2937';
+        for (const sg of [-1, 1]) {
+          ctx.beginPath();
+          ctx.arc(sg * paso * 0.13 * e, sg * 0.1 * e, Math.max(0.8, 0.065 * e), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // hombros
+        ctx.fillStyle = ropa[k % ropa.length];
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(1.5, 0.15 * e), Math.max(2.3, 0.29 * e), 0, 0, Math.PI * 2);
+        ctx.fill();
+        // cabeza
+        ctx.fillStyle = piel[k % piel.length];
+        ctx.beginPath();
+        ctx.arc(0.03 * e, 0, Math.max(1.1, 0.12 * e), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e1b18';
+        ctx.beginPath();
+        ctx.arc(-0.01 * e, 0, Math.max(0.9, 0.1 * e), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  // =====================================================================================
+  //  VEHÍCULOS: luces de freno, intermitentes, vibración bajo el tren y estelas
+  // =====================================================================================
+
+  private dibujarVehiculoConEfectos(
+    ctx: CanvasRenderingContext2D,
+    actor: { idInstancia?: string; detenidoPorSemaforo?: boolean } | null,
+    spec: EspecificacionVehiculo,
+    post: PosturaVehiculo,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    const ahora = performance.now();
+    const clave = actor?.idInstancia ?? 'unico';
+
+    // --- Velocidad aproximada para detectar frenado ---
+    let est = this.estadoMovimiento.get(clave);
+    if (!est) {
+      est = { dist: post.distanciaRecorridaMetros, t: ahora, v: 0, frenoHasta: 0 };
+      this.estadoMovimiento.set(clave, est);
+    } else {
+      const dt = (ahora - est.t) / 1000;
+      if (dt > 0.03) {
+        const v = (post.distanciaRecorridaMetros - est.dist) / dt;
+        if (v >= 0 && v < 80) {
+          if ((v - est.v) / dt < -1.2) {
+            est.frenoHasta = ahora + 350;
+          }
+          est.v = est.v * 0.5 + v * 0.5;
+        } else {
+          est.v = 0;
+        }
+        est.dist = post.distanciaRecorridaMetros;
+        est.t = ahora;
+      }
+    }
+    if (actor?.detenidoPorSemaforo) {
+      est.frenoHasta = ahora + 250;
     }
 
-    // Haz de luz de los faros sobre la vía y brillo de las luces traseras
-    const xNariz = px(t.xNarizM);
-    const xCola = px(t.xNarizM - s * this.largoTotalTrenM);
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const gFaro = ctx.createRadialGradient(xNariz + s * 3 * e, yc, 0, xNariz + s * 3 * e, yc, 9 * e);
-    gFaro.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
-    gFaro.addColorStop(1, 'rgba(254, 249, 195, 0)');
-    ctx.fillStyle = gFaro;
-    ctx.beginPath();
-    ctx.arc(xNariz + s * 3 * e, yc, 9 * e, 0, Math.PI * 2);
-    ctx.fill();
+    const parpadeo = Math.floor(ahora / 350) % 2 === 0;
+    const efectos: EfectosVehiculo = {
+      freno: ahora < est.frenoHasta,
+      intermitenteIzq: post.anguloDireccionRuedasRad > 0.07 && parpadeo,
+      intermitenteDer: post.anguloDireccionRuedasRad < -0.07 && parpadeo
+    };
 
-    const gCola = ctx.createRadialGradient(xCola, yc, 0, xCola, yc, 2.6 * e);
-    gCola.addColorStop(0, 'rgba(239, 68, 68, 0.4)');
-    gCola.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    ctx.fillStyle = gCola;
-    ctx.beginPath();
-    ctx.arc(xCola, yc, 2.6 * e, 0, Math.PI * 2);
-    ctx.fill();
+    // --- Estela opcional del recorrido ---
+    if (this.estelasActivas()) {
+      this.actualizarYDibujarEstela(ctx, clave, post.posicionEjeTrasero, aPantalla, e);
+    }
+
+    // --- Vibración cuando el tren pasa por encima ---
+    let dx = 0;
+    let dy = 0;
+    const t = this.tren;
+    if (t.activo) {
+      const xa = t.xNarizM;
+      const xb = t.xNarizM - t.sentido * this.largoTotalTrenM;
+      const q = post.posicionEjeTrasero;
+      if (q.x >= Math.min(xa, xb) - 1 && q.x <= Math.max(xa, xb) + 1 && Math.abs(q.y) < 2.4) {
+        dx = (Math.random() - 0.5) * 1.6;
+        dy = (Math.random() - 0.5) * 1.6;
+      }
+    }
+
+    ctx.save();
+    ctx.translate(dx, dy);
+    this.dibujarVehiculoIndividual(ctx, spec, post, aPantalla, e, efectos);
     ctx.restore();
+  }
+
+  private actualizarYDibujarEstela(
+    ctx: CanvasRenderingContext2D,
+    clave: string,
+    p: Punto2D,
+    aPantalla: (pt: Punto2D) => Punto2D,
+    e: number
+  ): void {
+    let pts = this.estelas.get(clave);
+    if (!pts) {
+      pts = [];
+      this.estelas.set(clave, pts);
+    }
+    const ult = pts[pts.length - 1];
+    if (!ult || Math.hypot(p.x - ult.x, p.y - ult.y) > 0.5) {
+      if (ult && Math.hypot(p.x - ult.x, p.y - ult.y) > 10) {
+        pts.length = 0; // el vehículo reapareció en otro lugar
+      }
+      pts.push({ x: p.x, y: p.y });
+      if (pts.length > 110) pts.shift();
+    }
+    if (pts.length < 2) return;
+
+    let h = 0;
+    for (let i = 0; i < clave.length; i++) h = (h * 31 + clave.charCodeAt(i)) >>> 0;
+    const colores = ['56, 189, 248', '244, 114, 182', '250, 204, 21', '74, 222, 128', '192, 132, 252', '251, 146, 60'];
+    const col = colores[h % colores.length];
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1.6, 0.22 * e);
+    for (let i = 1; i < pts.length; i++) {
+      const a = aPantalla(pts[i - 1]);
+      const b = aPantalla(pts[i]);
+      ctx.strokeStyle = `rgba(${col}, ${(i / pts.length) * 0.65})`;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Faros, luces de freno e intermitentes (cuerpo + halo nocturno registrado para el final). */
+  private dibujarLucesVehiculo(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    ef: EfectosVehiculo,
+    e: number
+  ): void {
+    const m = ctx.getTransform();
+    const ang = Math.atan2(m.b, m.a);
+    const pix = (lx: number, ly: number): Punto2D => this.aPixelesDesdeTransformacion(ctx, lx, ly);
+    const xF = x0 + largo;
+
+    // Faros delanteros + haz nocturno
+    for (const ly of [y0 + ancho * 0.2, y0 + ancho * 0.8]) {
+      const p = pix(xF, ly);
+      this.lucesPendientes.push({ tipo: 'punto', x: p.x, y: p.y, r: Math.max(4, 0.55 * e), color: '254, 243, 199', a: 0.55 });
+    }
+    const pm = pix(xF, y0 + ancho / 2);
+    this.lucesPendientes.push({
+      tipo: 'haz',
+      x: pm.x,
+      y: pm.y,
+      r: 7 * e,
+      w: Math.max(ancho * 2.3, 2.4 * e),
+      ang,
+      color: '254, 243, 199',
+      a: 0.3
+    });
+
+    // Luces traseras / de freno
+    if (ef.freno) {
+      ctx.fillStyle = '#ff2d2d';
+      ctx.fillRect(x0 - 0.8, y0 + ancho * 0.1, 2.6, ancho * 0.26);
+      ctx.fillRect(x0 - 0.8, y0 + ancho * 0.64, 2.6, ancho * 0.26);
+    }
+    for (const ly of [y0 + ancho * 0.2, y0 + ancho * 0.8]) {
+      const p = pix(x0, ly);
+      this.lucesPendientes.push({
+        tipo: 'punto',
+        x: p.x,
+        y: p.y,
+        r: (ef.freno ? 0.95 : 0.5) * e,
+        color: '239, 68, 68',
+        a: ef.freno ? 0.85 : 0.35,
+        minimo: ef.freno ? 0.75 : 0.12
+      });
+    }
+
+    // Intermitentes (local +y = lado derecho del vehículo)
+    const lados: [boolean, number][] = [
+      [ef.intermitenteIzq, y0 + ancho * 0.06],
+      [ef.intermitenteDer, y0 + ancho * 0.94]
+    ];
+    for (const [activo, ly] of lados) {
+      if (!activo) continue;
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(xF - 2.6, ly - 1.4, 2.6, 2.8);
+      ctx.fillRect(x0, ly - 1.4, 2.4, 2.8);
+      for (const lx of [xF, x0]) {
+        const p = pix(lx, ly);
+        this.lucesPendientes.push({ tipo: 'punto', x: p.x, y: p.y, r: 0.75 * e, color: '251, 146, 60', a: 0.85, minimo: 0.6 });
+      }
+    }
+  }
+
+  private dibujarMotoCenital(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    color: string
+  ): void {
+    const cy = y0 + ancho / 2;
+    // cuerpo/tanque
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(x0 + largo * 0.12, cy - ancho * 0.2, largo * 0.66, ancho * 0.4, Math.min(4, ancho * 0.3));
+    ctx.fill();
+    ctx.stroke();
+    // manubrio
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(x0 + largo * 0.72, y0 + ancho * 0.02);
+    ctx.lineTo(x0 + largo * 0.72, y0 + ancho * 0.98);
+    ctx.stroke();
+    // conductor: hombros + casco
+    ctx.fillStyle = '#1d4ed8';
+    ctx.beginPath();
+    ctx.ellipse(x0 + largo * 0.46, cy, largo * 0.11, ancho * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(x0 + largo * 0.5, cy, Math.max(2, ancho * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    // faro y luz trasera
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(x0 + largo - 1.8, cy - 1.2, 1.8, 2.4);
+    ctx.fillStyle = '#f87171';
+    ctx.fillRect(x0, cy - 1.2, 1.6, 2.4);
+  }
+
+  private dibujarMototaxiCenital(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    largo: number,
+    ancho: number,
+    color: string
+  ): void {
+    // cabina trasera (pasajeros)
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, largo * 0.68, ancho, Math.min(5, ancho * 0.22));
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.beginPath();
+    ctx.roundRect(x0 + largo * 0.06, y0 + ancho * 0.12, largo * 0.5, ancho * 0.76, 3);
+    ctx.fill();
+    // frente: capó + conductor
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x0 + largo * 0.62, y0 + ancho * 0.22, largo * 0.38, ancho * 0.56, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(x0 + largo * 0.76, y0 + ancho * 0.28, largo * 0.07, ancho * 0.44);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(x0 + largo * 0.66, y0 + ancho / 2, Math.max(2, ancho * 0.16), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(x0 + largo - 1.8, y0 + ancho / 2 - 1.3, 1.8, 2.6);
+    ctx.fillStyle = '#f87171';
+    ctx.fillRect(x0, y0 + ancho * 0.18, 1.6, ancho * 0.2);
+    ctx.fillRect(x0, y0 + ancho * 0.62, 1.6, ancho * 0.2);
   }
 
   private dibujarCasasContinuasJuntoAVias(
@@ -1349,6 +2901,15 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
 
     ctx.save();
 
+    // Sombra proyectada (misma dirección para todo: abajo-derecha), más tenue de noche
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.3 * (0.35 + 0.65 * this.luzDia)})`;
+    ctx.fillRect(
+      edifX + 0.5 * escalaPxPorMetro,
+      edifY + 0.65 * escalaPxPorMetro,
+      edifW,
+      edifH
+    );
+
     ctx.fillStyle = paleta.muro;
     ctx.fillRect(edifX, edifY, edifW, edifH);
 
@@ -1376,6 +2937,16 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       ctx.lineTo(edifX + edifW - mTecho, cy);
     }
     ctx.stroke();
+
+    // Resplandor tenue de las luces de la construcción (solo de noche)
+    this.lucesPendientes.push({
+      tipo: 'punto',
+      x: edifX + edifW / 2,
+      y: edifY + edifH / 2,
+      r: Math.max(edifW, edifH) * 0.9,
+      color: casa.varianteTamano % 2 === 0 ? '255, 200, 120' : '160, 200, 255',
+      a: 0.1
+    });
 
     ctx.restore();
   }
@@ -2296,6 +3867,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     const margenCruceM = 0.55 + radioCopaM * 0.85;
 
     let idx = 0;
+    const farolasY: number[] = [];
     for (const [yDesde, yHasta] of tramosVisiblesY) {
       if (yHasta - yDesde < 2.2) continue;
 
@@ -2313,6 +3885,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
         if (largo < radioCopaM * 1.6) continue;
 
         const cantidad = Math.max(1, Math.floor(largo / separacionM));
+        for (let i = 1; i < cantidad; i++) {
+          farolasY.push(a + (i * largo) / cantidad);
+        }
         for (let i = 0; i < cantidad; i++) {
           const y = a + ((i + 0.5) * largo) / cantidad;
           const pt = aPantalla({ x: centroEntreViasX, y });
@@ -2327,6 +3902,83 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
           );
           idx++;
         }
+      }
+    }
+
+    // 3. Postes de alumbrado de doble brazo entre los árboles
+    const brazoM = anchoBerma * 0.5 + 1.2;
+    for (const y of farolasY) {
+      this.dibujarPosteAlumbrado(
+        ctx,
+        { x: centroEntreViasX, y },
+        [
+          { x: -brazoM, y: 0 },
+          { x: brazoM, y: 0 }
+        ],
+        aPantalla,
+        escalaPxPorMetro
+      );
+    }
+
+    // 4. Flechas direccionales en cada carril y leyenda BUS en el carril exterior
+    if (limitesVias.length >= 2) {
+      const tamFlecha = Math.max(9, Math.min(20, 1.55 * escalaPxPorMetro));
+      const calzadas = [
+        { l: limitesVias[0], ang: -Math.PI / 2, exterior: 0.25 },
+        { l: limitesVias[1], ang: Math.PI / 2, exterior: 0.75 }
+      ];
+      for (const [yDesde, yHasta] of tramosVisiblesY) {
+        const largo = yHasta - yDesde;
+        if (largo < 9) continue;
+        const ysFlecha = largo > 22 ? [yDesde + largo * 0.3, yDesde + largo * 0.7] : [yDesde + largo * 0.5];
+        for (const c of calzadas) {
+          const w = c.l.max - c.l.min;
+          for (const y of ysFlecha) {
+            for (const f of [0.25, 0.75]) {
+              this.dibujarFlechaCarril(ctx, aPantalla({ x: c.l.min + w * f, y }), c.ang, 'recto', tamFlecha);
+            }
+          }
+          this.dibujarTextoVial(
+            ctx,
+            'BUS',
+            aPantalla({ x: c.l.min + w * c.exterior, y: yDesde + largo * 0.16 }),
+            c.ang,
+            escalaPxPorMetro
+          );
+        }
+      }
+    }
+
+    // 5. Rutas de peatones por las veredas de la franja central y por el cruce transversal
+    const veredaM = Math.max(0.12, Math.min(0.9, anchoBerma * 0.2));
+    const xL = xIzqBerma + veredaM / 2;
+    const xR = xDerBerma - veredaM / 2;
+    for (const [yDesde, yHasta] of tramosVisiblesY) {
+      const largo = yHasta - yDesde;
+      if (largo < 4) continue;
+      for (const [xv, v] of [
+        [xL, 1.0],
+        [xR, 0.9]
+      ] as const) {
+        this.rutasPeatonales.push({
+          pts: [
+            { x: xv, y: yDesde + 0.5 },
+            { x: xv, y: yHasta - 0.5 }
+          ],
+          n: largo > 14 ? 2 : 1,
+          v
+        });
+      }
+      const yc = posicionesCrucesY.find((q) => q > yDesde && q < yHasta);
+      if (yc !== undefined) {
+        this.rutasPeatonales.push({
+          pts: [
+            { x: xL, y: yc },
+            { x: xR, y: yc }
+          ],
+          n: 1,
+          v: 0.85
+        });
       }
     }
 
@@ -2582,8 +4234,9 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     const sx = radio * 0.3;
     const sy = radio * 0.38;
     const sombra = ctx.createRadialGradient(sx, sy, radio * 0.2, sx, sy, radio * 1.25);
-    sombra.addColorStop(0, 'rgba(2, 10, 6, 0.62)');
-    sombra.addColorStop(0.7, 'rgba(2, 10, 6, 0.34)');
+    const kSombra = 0.4 + 0.6 * this.luzDia;
+    sombra.addColorStop(0, `rgba(2, 10, 6, ${0.62 * kSombra})`);
+    sombra.addColorStop(0.7, `rgba(2, 10, 6, ${0.34 * kSombra})`);
     sombra.addColorStop(1, 'rgba(2, 10, 6, 0)');
     ctx.beginPath();
     ctx.arc(sx, sy, radio * 1.25, 0, Math.PI * 2);
@@ -3162,6 +4815,16 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     }
 
     ctx.restore();
+
+    this.lucesPendientes.push({
+      tipo: 'punto',
+      x: pt.x,
+      y: pt.y,
+      r: 22,
+      color: sem.estado === 'verde' ? '118, 192, 67' : sem.estado === 'amarillo' ? '253, 216, 57' : '240, 76, 77',
+      a: 0.5,
+      minimo: 0.3
+    });
   }
 
   private limpiarInteriorOvalo(
@@ -3560,7 +5223,8 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     veh: EspecificacionVehiculo,
     post: PosturaVehiculo,
     aPantalla: (pt: Punto2D) => Punto2D,
-    escalaPxPorMetro: number
+    escalaPxPorMetro: number,
+    efectos?: EfectosVehiculo
   ): void {
     const ejeTraseroPx = aPantalla(post.posicionEjeTrasero);
     const largoPx = veh.largoMetros * escalaPxPorMetro;
@@ -3571,6 +5235,12 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
     const anguloCanvas = -post.anguloCarroceriaRad;
 
     let colorCarroceria = this.obtenerColorPorCategoria(veh);
+    // Vehículos típicos de Perú (se activan cuando el catálogo incluya estos ids)
+    const idVeh = String(veh.id);
+    if (idVeh === 'taxi') colorCarroceria = '#facc15';
+    else if (idVeh === 'combi') colorCarroceria = '#f59e0b';
+    else if (idVeh === 'mototaxi') colorCarroceria = '#ef4444';
+    else if (idVeh === 'moto') colorCarroceria = '#0ea5e9';
     if (post.estadoHolgura === 'ajuste') {
       colorCarroceria = '#EE8600';
     } else if (post.estadoHolgura === 'invasion') {
@@ -3607,11 +5277,20 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       ctx.restore();
     };
 
-    dibujarRueda(0, -offsetRuedaY, 0);
-    dibujarRueda(0, offsetRuedaY, 0);
+    if (idVeh === 'moto') {
+      dibujarRueda(0, 0, 0);
+      dibujarRueda(distanciaEjesPx, 0, post.anguloDireccionRuedasRad);
+    } else if (idVeh === 'mototaxi') {
+      dibujarRueda(0, -offsetRuedaY, 0);
+      dibujarRueda(0, offsetRuedaY, 0);
+      dibujarRueda(distanciaEjesPx, 0, post.anguloDireccionRuedasRad);
+    } else {
+      dibujarRueda(0, -offsetRuedaY, 0);
+      dibujarRueda(0, offsetRuedaY, 0);
 
-    dibujarRueda(distanciaEjesPx, -offsetRuedaY, post.anguloDireccionRuedasRad);
-    dibujarRueda(distanciaEjesPx, offsetRuedaY, post.anguloDireccionRuedasRad);
+      dibujarRueda(distanciaEjesPx, -offsetRuedaY, post.anguloDireccionRuedasRad);
+      dibujarRueda(distanciaEjesPx, offsetRuedaY, post.anguloDireccionRuedasRad);
+    }
 
     if (largoPx > escalaPxPorMetro * 7.5) {
       dibujarRueda(x0 + largoPx * 0.22, -offsetRuedaY, 0);
@@ -3620,12 +5299,27 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
       dibujarRueda(x0 + largoPx * 0.78, offsetRuedaY, 0);
     }
 
-    if (veh.categoria === 'Articulado' || veh.categoria === 'Camión Rígido') {
+    if (idVeh === 'moto') {
+      this.dibujarMotoCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+    } else if (idVeh === 'mototaxi') {
+      this.dibujarMototaxiCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+    } else if (veh.categoria === 'Articulado' || veh.categoria === 'Camión Rígido') {
       this.dibujarCamionCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
     } else if (this.esVehiculoTipoMicro(veh)) {
       this.dibujarBusCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
     } else {
       this.dibujarAutoCenital(ctx, x0, y0, largoPx, anchoPx, colorCarroceria);
+      if (idVeh === 'taxi') {
+        // letrero luminoso sobre el techo
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(x0 + largoPx * 0.4, y0 + anchoPx * 0.34, largoPx * 0.14, anchoPx * 0.32);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x0 + largoPx * 0.42, y0 + anchoPx * 0.42, largoPx * 0.1, anchoPx * 0.16);
+      }
+    }
+
+    if (efectos) {
+      this.dibujarLucesVehiculo(ctx, x0, y0, largoPx, anchoPx, efectos, escalaPxPorMetro);
     }
 
     ctx.restore();

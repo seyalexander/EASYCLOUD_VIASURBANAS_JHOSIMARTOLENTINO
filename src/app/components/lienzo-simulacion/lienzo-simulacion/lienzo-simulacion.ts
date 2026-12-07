@@ -5310,7 +5310,7 @@ export class LienzoSimulacion implements AfterViewInit, OnChanges, OnDestroy {
   }
 
   private readonly frasesMicro: readonly string[] = [
-    '¡UNIVERSIDAD PRIVADA ANTENOR ORREGO!'
+    '¡UPAO!'
   ];
 
   private obtenerIndiceFraseMicro(veh: EspecificacionVehiculo, post: PosturaVehiculo): number {
